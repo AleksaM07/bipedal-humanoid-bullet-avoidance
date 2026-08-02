@@ -10,6 +10,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,6 +31,7 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "analysis_outputs"
 
 EVAL_MARKER = "eval |"
 SAFE_NAME_PATTERN = re.compile(r"[^a-zA-Z0-9_]+")
+LOG_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,54 @@ def parse_training_history(run_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _format_duration(total_seconds: float) -> str:
+    """Format elapsed seconds as a compact, human-readable duration."""
+    rounded_seconds = max(0, round(total_seconds))
+    days, remainder = divmod(rounded_seconds, 86_400)
+    hours, remainder = divmod(remainder, 3_600)
+    minutes, seconds = divmod(remainder, 60)
+    if days:
+        return f"{days}d {hours:02d}h {minutes:02d}m {seconds:02d}s"
+    return f"{hours:02d}h {minutes:02d}m {seconds:02d}s"
+
+
+def training_time_to_checkpoint(
+    run_dir: Path,
+    checkpoint_history_row: dict[str, Any] | None,
+) -> str | None:
+    """Return wall-clock run time up to a selected checkpoint evaluation."""
+    if checkpoint_history_row is None:
+        return None
+
+    log_path = run_dir / "train.log"
+    if not log_path.exists():
+        return None
+
+    first_timestamp: datetime | None = None
+    for line in log_path.read_text(
+        encoding="utf-8", errors="replace"
+    ).splitlines():
+        try:
+            first_timestamp = datetime.strptime(
+                line[:23], LOG_TIMESTAMP_FORMAT
+            )
+        except ValueError:
+            continue
+        break
+
+    selected_timestamp_raw = checkpoint_history_row.get("timestamp")
+    if first_timestamp is None or not isinstance(selected_timestamp_raw, str):
+        return None
+
+    try:
+        selected_timestamp = datetime.strptime(
+            selected_timestamp_raw, LOG_TIMESTAMP_FORMAT
+        )
+    except ValueError:
+        return None
+    return _format_duration((selected_timestamp - first_timestamp).total_seconds())
+
+
 def _checkpoint_dirs(run_dir: Path) -> list[Path]:
     checkpoint_root = run_dir / "checkpoints"
     if not checkpoint_root.exists():
@@ -213,6 +263,7 @@ def discover_best_checkpoints(
             training_reward = float(best_eval["reward"])
             selection_reason = "max_logged_eval_reward"
         else:
+            best_eval = None
             checkpoint_step = max(checkpoint_by_step)
             training_reward = None
             selection_reason = "latest_checkpoint_fallback"
@@ -226,6 +277,7 @@ def discover_best_checkpoints(
                 "checkpoint_step": checkpoint_step,
                 "checkpoint_path": str(checkpoint_by_step[checkpoint_step]),
                 "training_reward": training_reward,
+                "time_trained": training_time_to_checkpoint(run_dir, best_eval),
                 "selection_reason": selection_reason,
                 "env_version": env_config.get("env_version", "standard"),
                 "command_profile": env_config.get("command_profile", "standard"),
@@ -1234,6 +1286,7 @@ def run_analysis(
     seeds: tuple[int, ...] = (7, 19),
     steps_per_scenario: int = 500,
     force: bool = False,
+    policy_ids: tuple[str, ...] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Run or load the complete best-checkpoint walking analysis."""
     expected_csv = output_dir / "policy_metrics.csv"
@@ -1242,6 +1295,29 @@ def run_analysis(
         return load_exported_tables(output_dir)
 
     selected, history = discover_best_checkpoints(runs_dir)
+    if policy_ids is not None:
+        requested_policy_ids = set(policy_ids)
+        available_policy_ids = set(selected["policy_id"])
+        missing_policy_ids = requested_policy_ids - available_policy_ids
+        if missing_policy_ids:
+            raise ValueError(
+                "Requested policies were not discovered: "
+                f"{sorted(missing_policy_ids)}"
+            )
+        selected = selected.loc[
+            selected["policy_id"].isin(requested_policy_ids)
+        ].copy()
+        policy_order = {policy_id: index for index, policy_id in enumerate(policy_ids)}
+        selected["_policy_order"] = selected["policy_id"].map(policy_order)
+        selected = (
+            selected.sort_values("_policy_order")
+            .drop(columns="_policy_order")
+            .reset_index(drop=True)
+        )
+        history = history.loc[
+            history["run_name"].isin(selected["run_name"])
+        ].reset_index(drop=True)
+
     all_steps: list[pd.DataFrame] = []
     for index, row in selected.iterrows():
         print(
