@@ -52,6 +52,7 @@ sudo apt install -y ffmpeg
 If `uv` is available in WSL:
 
 ```bash
+export UV_PROJECT_ENVIRONMENT=.venv-wsl
 uv sync
 uv run python scripts/record_gait_dataset.py --dry-run
 uv run python scripts/record_gait_dataset.py --device gpu
