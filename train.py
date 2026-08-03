@@ -439,7 +439,7 @@ def run_training(
     logger.add(run_dir / "train.log", level="INFO", encoding="utf-8", mode="w")
     save_run_config(run_dir, env_config, train_config, rl_config)
 
-    enable_erfi = not train_config.bare and not train_config.no_erfi
+    enable_erfi = not train_config.bare and train_config.with_erfi
     with logged_stage("make_environment"):
         env = make_environment(env_config, enable_erfi=enable_erfi)
         eval_env = make_environment(env_config, enable_erfi=False)
@@ -506,7 +506,7 @@ def run_training(
         train_kwargs["run_evals"] = False
         train_kwargs["num_evals"] = 11
     train_kwargs_extra = {}
-    if not train_config.bare and not train_config.no_domain_randomization:
+    if not train_config.bare and train_config.with_domain_randomization:
         randomization_rng = jax.random.split(
             jax.random.PRNGKey(train_config.seed + 10_000),
             rl_config.num_envs,
@@ -522,9 +522,9 @@ def run_training(
         )
     if train_config.bare:
         logger.info("bare mode | ERFI disabled | domain randomization disabled")
-    if train_config.no_erfi:
+    if not train_config.with_erfi:
         logger.info("ERFI disabled for this run")
-    if train_config.no_domain_randomization:
+    if not train_config.with_domain_randomization:
         logger.info("domain randomization disabled for this run")
 
     if train_config.debug_run:
@@ -896,9 +896,9 @@ def run_source_name(env_config: EnvConfig, train_config: TrainConfig) -> str:
         run_mode = f"{run_mode}_{sanitize_run_tag(env_config.env_version)}"
     if train_config.bare:
         run_mode = f"{run_mode}_bare"
-    elif train_config.no_erfi:
+    elif not train_config.with_erfi:
         run_mode = f"{run_mode}_noerfi"
-    if train_config.no_domain_randomization and not train_config.bare:
+    if not train_config.with_domain_randomization and not train_config.bare:
         run_mode = f"{run_mode}_nodr"
     if env_config.command_profile != "standard":
         run_mode = f"{run_mode}_{env_config.command_profile}"
@@ -1068,14 +1068,20 @@ def main() -> None:
         help="Baseline: bez ERFI i bez domain randomization.",
     )
     parser.add_argument(
-        "--no-erfi",
+        "--with-erfi",
         action="store_true",
-        help="Iskljuci random force injection, ali ostavi domain randomization.",
+        help=(
+            "Ukljuci ERFI/RAO perturbacije. Po defaultu su iskljucene dok se "
+            "bazni hod ne stabilizuje."
+        ),
     )
     parser.add_argument(
-        "--no-domain-randomization",
+        "--with-domain-randomization",
         action="store_true",
-        help="Iskljuci model size/mass/friction randomization, ali ostavi ERFI.",
+        help=(
+            "Ukljuci randomizaciju model size/mass/friction parametara. "
+            "Po defaultu je iskljucena."
+        ),
     )
     parser.add_argument(
         "--no-checkpoints",
@@ -1154,10 +1160,10 @@ def main() -> None:
         num_minibatches=debug_defaults.get("num_minibatches"),
         num_updates_per_batch=debug_defaults.get("num_updates_per_batch"),
         learning_rate=args.learning_rate,
-        no_erfi=args.no_erfi,
-        no_domain_randomization=(
-            args.no_domain_randomization
-            or debug_defaults.get("no_domain_randomization", False)
+        with_erfi=args.with_erfi,
+        with_domain_randomization=(
+            args.with_domain_randomization
+            and not debug_defaults.get("no_domain_randomization", False)
         ),
         save_checkpoints=not args.no_checkpoints,
         checkpoint_out=(

@@ -1,0 +1,174 @@
+\documentclass[12pt, a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\graphicspath{{images/}}
+\usepackage[english]{babel}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\DeclareMathOperator*{\minimize}{minimize}
+\newcommand{\norm}[1]{\lVert#1\rVert_2}
+\usepackage{multirow}
+\usepackage{verbatim}
+\usepackage{listings}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks,
+    citecolor=red,
+    filecolor=black,
+    linkcolor=blue,
+    urlcolor=black
+}
+\usepackage[
+backend=biber,
+style=numeric,
+sorting=ynt
+]{biblatex}
+\addbibresource{references.bib}
+\usepackage{csquotes}
+\addto\captionsenglish{\renewcommand{\listfigurename}{List of Figures}}
+\addto\captionsenglish{\renewcommand{\listtablename}{List of Tables}}
+\addto\captionsenglish{\renewcommand*\contentsname{Table of Contents}}
+\usepackage{titlesec}
+\newcommand{\sectionbreak}{\clearpage}
+\usepackage{subcaption}
+\usepackage{wrapfig}
+\pagenumbering{roman}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\IfFileExists{images/etf_logo.png}{%
+    \includegraphics[width=0.2\textwidth]{etf_logo}\par
+}{%
+    \fbox{\parbox[c][3cm][c]{0.2\textwidth}{\centering ETF logo}}\par
+}
+\vspace{1cm}
+{\scshape\LARGE School / Faculty Name\par}
+{\scshape\LARGE University Name\par}
+\vspace{1cm}
+{\scshape\Large Master's Thesis\par}
+\vspace{0.5cm}
+{\huge\bfseries Thesis Title\par}
+\vspace{2cm}
+{\large\itshape Aleksa Mojsić\par}
+{\large\itshape Student number: 2025/3319\par}
+\vfill
+Supervisors\par
+Dr.~Kosta Jovanović\par
+Filip Bečanović\par
+\vfill
+{\large September 2026\par}
+\end{titlepage}
+
+\begin{titlepage}
+\centering
+\IfFileExists{images/etf_logo.png}{%
+    \includegraphics[width=0.2\textwidth]{etf_logo}\par
+}{%
+    \fbox{\parbox[c][3cm][c]{0.2\textwidth}{\centering ETF logo}}\par
+}
+\vspace{1cm}
+{\scshape\LARGE Naziv fakulteta\par}
+{\scshape\LARGE Naziv univerziteta\par}
+\vspace{1cm}
+{\scshape\Large Master rad\par}
+\vspace{0.5cm}
+{\huge\bfseries Naslov rada\par}
+\vspace{2cm}
+{\large\itshape Aleksa Mojsić\par}
+{\large\itshape Broj indeksa: 2025/3319\par}
+\vfill
+Mentori\par
+Dr.~Kosta Jovanović\par
+Filip Bečanović\par
+\vfill
+{\large Septembar 2026\par}
+\end{titlepage}
+
+\setcounter{page}{3}
+
+\addcontentsline{toc}{section}{Acknowledgements}
+\section*{Acknowledgements}
+Write acknowledgements here.
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\section{Introduction}
+\pagenumbering{arabic}
+Write the motivation, problem statement, and contributions here. Example citation~\cite{example_article}.
+
+\subsection{Contributions}
+\begin{itemize}
+    \item Main contribution 1.
+    \item Main contribution 2.
+    \item Main contribution 3.
+\end{itemize}
+
+\section{Background}
+Summarize the required theory and prior work.
+
+\subsection{Notation}
+Example equation:
+\begin{equation}
+    J(\theta) = \sum_{k=1}^{N} w_k \phi_k(\theta).
+\end{equation}
+
+\section{Methodology}
+Describe the approach, pipeline, data, model, or algorithms here.
+
+\subsection{Problem Formulation}
+Example optimization problem:
+\begin{equation}
+    \minimize_{x, u} \sum_{t=0}^{T} \norm{x_t - x_t^\star}^2 + \norm{u_t}^2.
+\end{equation}
+
+\subsection{Implementation Details}
+Example code block:
+\begin{lstlisting}[language=Python, caption={Example code snippet.}]
+def main():
+    print("Replace this with your code example.")
+\end{lstlisting}
+
+\section{Experimental Setup}
+Describe the dataset, hardware, software, and evaluation protocol.
+
+\subsection{Figures}
+\begin{figure}[h!]
+    \centering
+    \fbox{\parbox[c][5cm][c]{0.7\textwidth}{\centering Replace with a figure}}
+    \caption{Example figure placeholder.}
+    \label{fig:placeholder}
+\end{figure}
+
+\subsection{Tables}
+\begin{table}[h!]
+    \centering
+    \begin{tabular}{|l|c|c|}
+        \hline
+        Item & Value A & Value B \\
+        \hline
+        Example 1 & 0.00 & 0.00 \\
+        Example 2 & 0.00 & 0.00 \\
+        \hline
+    \end{tabular}
+    \caption{Example table placeholder.}
+    \label{tab:placeholder}
+\end{table}
+
+\section{Results and Discussion}
+Present the results and interpret them here. Reference Figure~\ref{fig:placeholder} and Table~\ref{tab:placeholder}.
+
+\subsection{Limitations}
+State the main limitations of the work.
+
+\section{Conclusion}
+Summarize the main findings and possible future work.
+
+\printbibliography
+
+\end{document}

@@ -200,9 +200,6 @@ def safe_name(value: str) -> str:
 def resolve_workspace_path(raw_path: str | Path) -> str:
     """Map saved Windows checkout paths to this checkout on WSL/Linux."""
     raw_text = str(raw_path)
-    direct_path = Path(raw_text).expanduser()
-    if direct_path.exists():
-        return str(direct_path)
 
     windows_parts = PureWindowsPath(raw_text).parts
     lowered_parts = [part.lower() for part in windows_parts]
@@ -218,6 +215,13 @@ def resolve_workspace_path(raw_path: str | Path) -> str:
     if marker_index >= 0:
         relative_path = normalized[marker_index + len(marker) :]
         return str(PROJECT_ROOT / relative_path)
+
+    direct_path = Path(raw_text).expanduser()
+    try:
+        if direct_path.exists():
+            return str(direct_path)
+    except OSError:
+        pass
 
     return raw_text
 

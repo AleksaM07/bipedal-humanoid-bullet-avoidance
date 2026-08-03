@@ -686,8 +686,8 @@ class TrainConfig:
     num_minibatches: int | None = None
     num_updates_per_batch: int | None = None
     learning_rate: float | None = None
-    no_erfi: bool = False
-    no_domain_randomization: bool = False
+    with_erfi: bool = False
+    with_domain_randomization: bool = False
     save_checkpoints: bool = True
     checkpoint_out: str | None = None
     resume_from: str | None = None
