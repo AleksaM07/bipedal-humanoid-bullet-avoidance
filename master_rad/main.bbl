@@ -19,38 +19,355 @@
 
 \refsection{0}
   \datalist[entry]{ynt/global//global/global/global}
-    \entry{example_article}{article}{}{}
-      \name{author}{2}{}{%
-        {{hash=79babf17c3d1faa13dc555d465dcecbb}{%
-           family={Author},
-           familyi={A\bibinitperiod},
-           given={Alice},
-           giveni={A\bibinitperiod}}}%
-        {{hash=685e137163e964c790b02712b3965a94}{%
-           family={Author},
-           familyi={A\bibinitperiod},
-           given={Bob},
-           giveni={B\bibinitperiod}}}%
+    \entry{heess2017emergence}{article}{}{}
+      \name{author}{12}{}{%
+        {{hash=231312991eab5915498d6c19c2a8cd4e}{%
+           family={Heess},
+           familyi={H\bibinitperiod},
+           given={Nicolas},
+           giveni={N\bibinitperiod}}}%
+        {{hash=b8c44f103e088d3376c37ab7182e2b46}{%
+           family={TB},
+           familyi={T\bibinitperiod},
+           given={Dhruva},
+           giveni={D\bibinitperiod}}}%
+        {{hash=da89d9a0893c0bf5ddf1c36958259ca6}{%
+           family={Sriram},
+           familyi={S\bibinitperiod},
+           given={Srinivasan},
+           giveni={S\bibinitperiod}}}%
+        {{hash=388ff7c9d0c62cdd0d6fe41aca416119}{%
+           family={Lemmon},
+           familyi={L\bibinitperiod},
+           given={Jay},
+           giveni={J\bibinitperiod}}}%
+        {{hash=ac49e241f88460f90f9f1ab5f88db248}{%
+           family={Merel},
+           familyi={M\bibinitperiod},
+           given={Josh},
+           giveni={J\bibinitperiod}}}%
+        {{hash=f96594cc1d20df4a987bf8b9770d1ef0}{%
+           family={Wayne},
+           familyi={W\bibinitperiod},
+           given={Greg},
+           giveni={G\bibinitperiod}}}%
+        {{hash=58112cb88a80c1bc045b6eaab26a8695}{%
+           family={Tassa},
+           familyi={T\bibinitperiod},
+           given={Yuval},
+           giveni={Y\bibinitperiod}}}%
+        {{hash=3b79ca47f08451987877fd8682e971e5}{%
+           family={Erez},
+           familyi={E\bibinitperiod},
+           given={Tom},
+           giveni={T\bibinitperiod}}}%
+        {{hash=05bc8d503a2c310ef0976ace7f9d2734}{%
+           family={Wang},
+           familyi={W\bibinitperiod},
+           given={Ziyu},
+           giveni={Z\bibinitperiod}}}%
+        {{hash=57a042c09397c84eaa88cad02f1a113d}{%
+           family={Eslami},
+           familyi={E\bibinitperiod},
+           given={S.\bibnamedelimi M.\bibnamedelimi Ali},
+           giveni={S\bibinitperiod\bibinitdelim M\bibinitperiod\bibinitdelim A\bibinitperiod}}}%
+        {{hash=9449802bcb467309c0ebced658096818}{%
+           family={Riedmiller},
+           familyi={R\bibinitperiod},
+           given={Martin},
+           giveni={M\bibinitperiod}}}%
+        {{hash=89dbd30410c2085cd059f32c57d4593e}{%
+           family={Silver},
+           familyi={S\bibinitperiod},
+           given={David},
+           giveni={D\bibinitperiod}}}%
       }
-      \strng{namehash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{fullhash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{fullhashraw}{72b6505e46fb1104c99482210c299f5f}
-      \strng{bibnamehash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{authorbibnamehash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{authornamehash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{authorfullhash}{72b6505e46fb1104c99482210c299f5f}
-      \strng{authorfullhashraw}{72b6505e46fb1104c99482210c299f5f}
+      \strng{namehash}{05493209e36cf53f4eaf3ec616399962}
+      \strng{fullhash}{260863db1b7b96bd9349451a26a9776c}
+      \strng{fullhashraw}{260863db1b7b96bd9349451a26a9776c}
+      \strng{bibnamehash}{05493209e36cf53f4eaf3ec616399962}
+      \strng{authorbibnamehash}{05493209e36cf53f4eaf3ec616399962}
+      \strng{authornamehash}{05493209e36cf53f4eaf3ec616399962}
+      \strng{authorfullhash}{260863db1b7b96bd9349451a26a9776c}
+      \strng{authorfullhashraw}{260863db1b7b96bd9349451a26a9776c}
       \field{sortinit}{2}
       \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
-      \field{journaltitle}{Example Journal}
-      \field{number}{1}
-      \field{title}{Example Reference Title}
-      \field{volume}{1}
-      \field{year}{2024}
-      \field{pages}{1\bibrangedash 10}
+      \field{eprintclass}{cs.AI}
+      \field{eprinttype}{arXiv}
+      \field{journaltitle}{arXiv preprint arXiv:1707.02286}
+      \field{title}{Emergence of Locomotion Behaviours in Rich Environments}
+      \field{year}{2017}
+      \verb{doi}
+      \verb 10.48550/arXiv.1707.02286
+      \endverb
+      \verb{eprint}
+      \verb 1707.02286
+      \endverb
+    \endentry
+    \entry{deeploco2017}{article}{}{}
+      \name{author}{4}{}{%
+        {{hash=eaf6d025c486d283ccc7c617f05b7214}{%
+           family={Peng},
+           familyi={P\bibinitperiod},
+           given={Xue\bibnamedelima Bin},
+           giveni={X\bibinitperiod\bibinitdelim B\bibinitperiod}}}%
+        {{hash=e2c410b45fe311915c88b4b694cb2ac3}{%
+           family={Berseth},
+           familyi={B\bibinitperiod},
+           given={Glen},
+           giveni={G\bibinitperiod}}}%
+        {{hash=c94af8c5b0636c7e3df72ba87fbf28eb}{%
+           family={Yin},
+           familyi={Y\bibinitperiod},
+           given={Kangkang},
+           giveni={K\bibinitperiod}}}%
+        {{hash=89e5c0706d9dcf1522f3cacbbc21d55a}{%
+           family={Panne},
+           familyi={P\bibinitperiod},
+           given={Michiel},
+           giveni={M\bibinitperiod},
+           prefix={van\bibnamedelima de},
+           prefixi={v\bibinitperiod\bibinitdelim d\bibinitperiod}}}%
+      }
+      \list{publisher}{1}{%
+        {ACM}%
+      }
+      \strng{namehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{fullhash}{7dbf32ef218ce6a8613a83110ade24de}
+      \strng{fullhashraw}{7dbf32ef218ce6a8613a83110ade24de}
+      \strng{bibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorbibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authornamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorfullhash}{7dbf32ef218ce6a8613a83110ade24de}
+      \strng{authorfullhashraw}{7dbf32ef218ce6a8613a83110ade24de}
+      \field{extraname}{1}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{journaltitle}{ACM Transactions on Graphics}
+      \field{number}{4}
+      \field{title}{DeepLoco: Dynamic Locomotion Skills Using Hierarchical Deep Reinforcement Learning}
+      \field{volume}{36}
+      \field{year}{2017}
+      \field{pages}{41:1\bibrangedash 41:13}
+      \range{pages}{-1}
+      \verb{doi}
+      \verb 10.1145/3072959.3073602
+      \endverb
+    \endentry
+    \entry{deepmimic2018}{article}{}{}
+      \name{author}{4}{}{%
+        {{hash=eaf6d025c486d283ccc7c617f05b7214}{%
+           family={Peng},
+           familyi={P\bibinitperiod},
+           given={Xue\bibnamedelima Bin},
+           giveni={X\bibinitperiod\bibinitdelim B\bibinitperiod}}}%
+        {{hash=e28d4ee199593959d8c29980a64f1974}{%
+           family={Abbeel},
+           familyi={A\bibinitperiod},
+           given={Pieter},
+           giveni={P\bibinitperiod}}}%
+        {{hash=c9545da54b33744da25943cdf66eadac}{%
+           family={Levine},
+           familyi={L\bibinitperiod},
+           given={Sergey},
+           giveni={S\bibinitperiod}}}%
+        {{hash=89e5c0706d9dcf1522f3cacbbc21d55a}{%
+           family={Panne},
+           familyi={P\bibinitperiod},
+           given={Michiel},
+           giveni={M\bibinitperiod},
+           prefix={van\bibnamedelima de},
+           prefixi={v\bibinitperiod\bibinitdelim d\bibinitperiod}}}%
+      }
+      \list{publisher}{1}{%
+        {ACM}%
+      }
+      \strng{namehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{fullhash}{cd32e9e3bef8ae3b4d3b66b03d0e22f5}
+      \strng{fullhashraw}{cd32e9e3bef8ae3b4d3b66b03d0e22f5}
+      \strng{bibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorbibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authornamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorfullhash}{cd32e9e3bef8ae3b4d3b66b03d0e22f5}
+      \strng{authorfullhashraw}{cd32e9e3bef8ae3b4d3b66b03d0e22f5}
+      \field{extraname}{2}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{journaltitle}{ACM Transactions on Graphics}
+      \field{number}{4}
+      \field{title}{DeepMimic: Example-Guided Deep Reinforcement Learning of Physics-Based Character Skills}
+      \field{volume}{37}
+      \field{year}{2018}
+      \field{pages}{143:1\bibrangedash 143:14}
+      \range{pages}{-1}
+      \verb{doi}
+      \verb 10.1145/3197517.3201311
+      \endverb
+    \endentry
+    \entry{amp2021}{article}{}{}
+      \name{author}{5}{}{%
+        {{hash=eaf6d025c486d283ccc7c617f05b7214}{%
+           family={Peng},
+           familyi={P\bibinitperiod},
+           given={Xue\bibnamedelima Bin},
+           giveni={X\bibinitperiod\bibinitdelim B\bibinitperiod}}}%
+        {{hash=04b3cd267a67dae67a9a1545ed8f5ad0}{%
+           family={Ma},
+           familyi={M\bibinitperiod},
+           given={Ze},
+           giveni={Z\bibinitperiod}}}%
+        {{hash=e28d4ee199593959d8c29980a64f1974}{%
+           family={Abbeel},
+           familyi={A\bibinitperiod},
+           given={Pieter},
+           giveni={P\bibinitperiod}}}%
+        {{hash=c9545da54b33744da25943cdf66eadac}{%
+           family={Levine},
+           familyi={L\bibinitperiod},
+           given={Sergey},
+           giveni={S\bibinitperiod}}}%
+        {{hash=6739ae1219e43710a65f37e9a5b5e902}{%
+           family={Kanazawa},
+           familyi={K\bibinitperiod},
+           given={Angjoo},
+           giveni={A\bibinitperiod}}}%
+      }
+      \list{publisher}{1}{%
+        {ACM}%
+      }
+      \strng{namehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{fullhash}{61bd79686de44641a4de49b62816e9ea}
+      \strng{fullhashraw}{61bd79686de44641a4de49b62816e9ea}
+      \strng{bibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorbibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authornamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorfullhash}{61bd79686de44641a4de49b62816e9ea}
+      \strng{authorfullhashraw}{61bd79686de44641a4de49b62816e9ea}
+      \field{extraname}{3}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{journaltitle}{ACM Transactions on Graphics}
+      \field{number}{4}
+      \field{title}{AMP: Adversarial Motion Priors for Stylized Physics-Based Character Control}
+      \field{volume}{40}
+      \field{year}{2021}
+      \field{pages}{144:1\bibrangedash 144:20}
+      \range{pages}{-1}
+      \verb{doi}
+      \verb 10.1145/3450626.3459670
+      \endverb
+    \endentry
+    \entry{ase2022}{article}{}{}
+      \name{author}{5}{}{%
+        {{hash=eaf6d025c486d283ccc7c617f05b7214}{%
+           family={Peng},
+           familyi={P\bibinitperiod},
+           given={Xue\bibnamedelima Bin},
+           giveni={X\bibinitperiod\bibinitdelim B\bibinitperiod}}}%
+        {{hash=e1374704b8aacb6fd5dbb0413f159238}{%
+           family={Guo},
+           familyi={G\bibinitperiod},
+           given={Yunrong},
+           giveni={Y\bibinitperiod}}}%
+        {{hash=f032bcf1d5576fc36f14926e6c4d97f7}{%
+           family={Halper},
+           familyi={H\bibinitperiod},
+           given={Lina},
+           giveni={L\bibinitperiod}}}%
+        {{hash=c9545da54b33744da25943cdf66eadac}{%
+           family={Levine},
+           familyi={L\bibinitperiod},
+           given={Sergey},
+           giveni={S\bibinitperiod}}}%
+        {{hash=132467c4a712be4725c988c89c68a30e}{%
+           family={Fidler},
+           familyi={F\bibinitperiod},
+           given={Sanja},
+           giveni={S\bibinitperiod}}}%
+      }
+      \list{publisher}{1}{%
+        {ACM}%
+      }
+      \strng{namehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{fullhash}{0dd65a3b91714399182de39ffa7518b0}
+      \strng{fullhashraw}{0dd65a3b91714399182de39ffa7518b0}
+      \strng{bibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorbibnamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authornamehash}{72c11efbedbafc36dc5f89b1e53e79bf}
+      \strng{authorfullhash}{0dd65a3b91714399182de39ffa7518b0}
+      \strng{authorfullhashraw}{0dd65a3b91714399182de39ffa7518b0}
+      \field{extraname}{4}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{journaltitle}{ACM Transactions on Graphics}
+      \field{number}{4}
+      \field{title}{ASE: Large-Scale Reusable Adversarial Skill Embeddings for Physically Simulated Characters}
+      \field{volume}{41}
+      \field{year}{2022}
+      \field{pages}{94:1\bibrangedash 94:17}
+      \range{pages}{-1}
+    \endentry
+    \entry{rudin2022learning}{inproceedings}{}{}
+      \name{author}{4}{}{%
+        {{hash=5ac29b212261fe3d27e4d51cf14a990e}{%
+           family={Rudin},
+           familyi={R\bibinitperiod},
+           given={Nikita},
+           giveni={N\bibinitperiod}}}%
+        {{hash=93c4a2b776cc893ccb2f86e35e82fcd7}{%
+           family={Hoeller},
+           familyi={H\bibinitperiod},
+           given={David},
+           giveni={D\bibinitperiod}}}%
+        {{hash=60cbc78a7a7379afdab68a90e478f9da}{%
+           family={Reist},
+           familyi={R\bibinitperiod},
+           given={Philipp},
+           giveni={P\bibinitperiod}}}%
+        {{hash=164607f9daa616a03bed0e2bf6531a8d}{%
+           family={Hutter},
+           familyi={H\bibinitperiod},
+           given={Marco},
+           giveni={M\bibinitperiod}}}%
+      }
+      \list{publisher}{1}{%
+        {PMLR}%
+      }
+      \strng{namehash}{5f8eebe34c472dc01f89b4339c3789c8}
+      \strng{fullhash}{7b30bae853adb350379ddd4bf62c03e2}
+      \strng{fullhashraw}{7b30bae853adb350379ddd4bf62c03e2}
+      \strng{bibnamehash}{5f8eebe34c472dc01f89b4339c3789c8}
+      \strng{authorbibnamehash}{5f8eebe34c472dc01f89b4339c3789c8}
+      \strng{authornamehash}{5f8eebe34c472dc01f89b4339c3789c8}
+      \strng{authorfullhash}{7b30bae853adb350379ddd4bf62c03e2}
+      \strng{authorfullhashraw}{7b30bae853adb350379ddd4bf62c03e2}
+      \field{sortinit}{2}
+      \field{sortinithash}{8b555b3791beccb63322c22f3320aa9a}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{booktitle}{Proceedings of the 5th Conference on Robot Learning}
+      \field{series}{Proceedings of Machine Learning Research}
+      \field{title}{Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning}
+      \field{volume}{164}
+      \field{year}{2022}
+      \field{pages}{91\bibrangedash 100}
       \range{pages}{10}
+      \verb{urlraw}
+      \verb https://proceedings.mlr.press/v164/rudin22a.html
+      \endverb
+      \verb{url}
+      \verb https://proceedings.mlr.press/v164/rudin22a.html
+      \endverb
     \endentry
   \enddatalist
 \endrefsection

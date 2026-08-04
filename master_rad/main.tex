@@ -100,13 +100,147 @@ Write acknowledgements here.
 
 \section{Introduction}
 \pagenumbering{arabic}
-Write the motivation, problem statement, and contributions here. Example citation~\cite{example_article}.
+
+Bipedal locomotion looks simple from the outside, but for a robotic system it is
+one of the most difficult control problems. A walking robot does not only have to
+move its joints along a desired trajectory. It has to keep balance, react to
+contact with the ground, follow a desired direction of motion, tolerate changes
+in command, and avoid falling. The problem becomes even harder when the robot is
+not expected to walk only forward, but to follow joystick commands that change
+the desired speed and direction during motion.
+
+Classical control approaches usually rely on explicit dynamics models,
+footstep planning, and manually designed stabilizing controllers. These methods
+can work very well in controlled settings, but they become increasingly complex
+when the system has to cover many different commands, terrains, speeds, and
+styles of walking. For every new situation, additional rules, constraints, or
+stabilization logic may be needed. This is one of the reasons why deep
+reinforcement learning has become an important direction for learning locomotion
+policies in simulation. Instead of programming every detail of the gait by hand,
+the agent learns a policy that maps observations directly to actions through
+interaction with the environment.
+
+However, reinforcement learning does not solve the locomotion problem by itself.
+If the reward is too simple, the agent can discover a strategy that receives high
+return but looks unnatural, unstable, or physically questionable. If the reward is
+too detailed, much of the work again becomes manual reward engineering: deciding
+how much to reward velocity tracking, how strongly to penalize torques, how to
+handle foot contact, how to detect falls, and whether the gait phase should be
+defined explicitly. For this reason, it is important to study how previous work
+balances task rewards, imitation from motion data, curriculum design, and stable
+training.
+
+One important direction is hierarchical control. DeepLoco separates locomotion
+into two levels: a low-level controller that maintains balance and realizes
+steps, and a high-level controller that decides where the next footsteps should
+be placed and how the body should be oriented~\cite{deeploco2017}. This
+decomposition is useful because it separates motor control from navigation. The
+same idea is directly relevant for joystick-controlled walking: one component can
+be responsible for producing stable gait, while another component can interpret
+the user's command and transform it into desired motion. The limitation is that
+the low-level controller must already contain a sufficiently rich set of motor
+behaviors. If it only knows how to walk and turn, but not how to stop, recover, or
+change direction quickly, then the high-level policy is also limited.
+
+Another direction is to make the environment rich enough that useful behaviors
+emerge without defining each of them as a separate reward term. The work on
+Emergence of Locomotion Behaviours in Rich Environments shows that agents can
+learn to run, jump, climb, crouch, and avoid obstacles using simple rewards when
+they are trained in diverse procedurally generated courses~\cite{heess2017emergence}.
+This is important because it moves part of the complexity from reward design to
+environment and curriculum design. For joystick locomotion, this suggests that it
+may not be necessary to explicitly reward every possible behavior. A good
+distribution of commands, perturbations, and terrain conditions can force the
+policy to develop more useful and robust strategies.
+
+A third group of methods uses reference motion data. DeepMimic demonstrated that
+PPO, combined with motion-imitation rewards, can train physically simulated
+characters to reproduce high-quality skills such as walking, running, jumping,
+and athletic motions~\cite{deepmimic2018}. In that formulation, the agent does
+not learn the motion completely from scratch; it is rewarded for matching a
+reference motion clip. This helps the resulting behavior look natural, but it
+also introduces an important limitation: the method needs to know which clip and
+which phase of the motion should be tracked. This is not always ideal for
+joystick-based walking, where the command can change continuously and may not be
+well aligned with a single fixed gait cycle.
+
+More recent work addresses this limitation by replacing strict frame-by-frame
+tracking with a motion prior. AMP trains an adversarial discriminator that
+evaluates whether state transitions produced by the policy look like transitions
+from an unstructured motion dataset~\cite{amp2021}. In this setup, the task
+reward can specify what the character should do, while the style reward specifies
+how the motion should look. This is a natural fit for joystick locomotion: the
+joystick command defines the desired motion, while the motion prior can act as a
+soft constraint that discourages unnatural solutions. AMP does not require an
+explicit phase variable or manual selection of a reference clip, but adversarial
+training is more delicate and depends strongly on the quality and diversity of
+the motion dataset.
+
+ASE extends this idea by learning reusable adversarial skill embeddings for
+physically simulated characters~\cite{ase2022}. Instead of training a new policy
+from scratch for every task, ASE first learns a low-level controller whose latent
+input represents different skills. A high-level policy can then select latent
+skills to solve downstream tasks. This is powerful for future joystick control:
+the command would not need to map directly to all joint actions, but could select
+among learned ways of walking, turning, accelerating, and recovering. The
+drawback is complexity. ASE requires a discriminator, an encoder, a latent skill
+space, a large and well-retargeted motion dataset, and additional task-specific
+training. For a first practical system, this can be too heavy compared to a
+simpler PPO-based walker.
+
+Training speed is another important practical factor. Learning to Walk in Minutes
+shows that legged locomotion policies can be trained very quickly when thousands
+of robots are simulated in parallel on a GPU~\cite{rudin2022learning}. The key
+idea is to reduce the slow separation between CPU-based simulation and GPU-based
+neural network training. Since reinforcement learning needs a large number of
+environment interactions, faster simulation directly improves the iteration
+cycle. In the context of MuJoCo, this motivates the use of GPU-oriented
+implementations such as MJX, where physics, observations, rewards, and policy
+updates can be placed in a more parallel training loop.
+
+This thesis builds on these ideas, but focuses on the practical problem of
+learning a joystick-conditioned bipedal walking policy. The goal is not only to
+make the agent move forward, but to learn the relation between commanded motion
+and physically stable joint actions. The policy should transform desired velocity
+and direction commands into actions that produce walking, turning, and balance
+maintenance. The work therefore studies several design choices: whether actions
+should be direct torques or desired joint positions passed through a PD
+controller, what observations should be used, how the command-tracking and
+stability rewards should be constructed, and how reference BVH motion data can
+help without over-constraining the policy.
+
+The starting assumption is that position control through a PD controller is a
+good compromise for this task. Several of the reviewed works output desired joint
+positions or rotations, while a PD controller converts them into torques. This
+reduces the burden on the neural network because the policy does not have to
+produce raw torques at every simulation step. At the same time, the policy remains
+flexible enough to adapt the gait to changing joystick commands instead of only
+replaying a fixed animation.
+
+The main challenge is the balance between functionality and naturalness. A pure
+command-tracking reward can produce motions that are numerically successful but
+biomechanically unconvincing. On the other hand, strict tracking of a single BVH
+sequence can produce a policy that imitates one gait well but reacts poorly to
+changes in command. Therefore, the central idea of this thesis is to treat
+joystick tracking as the task objective, while using reference motion data as a
+supporting signal for style and stability rather than as a rigid trajectory that
+must be followed frame by frame.
 
 \subsection{Contributions}
+
+The expected contribution of this thesis is not a completely new reinforcement
+learning algorithm, but a practical integration of known ideas for the specific
+problem of joystick-controlled bipedal locomotion. The main contributions are:
 \begin{itemize}
-    \item Main contribution 1.
-    \item Main contribution 2.
-    \item Main contribution 3.
+    \item Formulating joystick-controlled bipedal walking as a reinforcement
+    learning task in simulation.
+    \item Defining observations, actions, and rewards that allow the policy to
+    track user commands while maintaining stable walking.
+    \item Investigating how BVH reference motion data can help the policy learn
+    more natural movement without forcing strict frame-by-frame tracking.
+    \item Relating the implementation choices to prior work on hierarchical
+    control, rich environments, motion imitation, adversarial motion priors,
+    reusable skill embeddings, and massively parallel training.
 \end{itemize}
 
 \section{Background}

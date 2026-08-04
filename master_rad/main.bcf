@@ -2373,7 +2373,12 @@
     <bcf:datasource type="file" datatype="bibtex" glob="false">references.bib</bcf:datasource>
   </bcf:bibdata>
   <bcf:section number="0">
-    <bcf:citekey order="1" intorder="1">example_article</bcf:citekey>
+    <bcf:citekey order="1" intorder="1">deeploco2017</bcf:citekey>
+    <bcf:citekey order="2" intorder="1">heess2017emergence</bcf:citekey>
+    <bcf:citekey order="3" intorder="1">deepmimic2018</bcf:citekey>
+    <bcf:citekey order="4" intorder="1">amp2021</bcf:citekey>
+    <bcf:citekey order="5" intorder="1">ase2022</bcf:citekey>
+    <bcf:citekey order="6" intorder="1">rudin2022learning</bcf:citekey>
   </bcf:section>
   <!-- SORTING TEMPLATES -->
   <bcf:sortingtemplate name="ynt">
