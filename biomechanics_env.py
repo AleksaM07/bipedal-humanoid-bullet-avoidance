@@ -10,18 +10,19 @@ from ml_collections import config_dict
 from mujoco import mjx
 from mujoco_playground._src import mjx_env
 
-from bvh_reference import load_bvh_references
 from biomechanics_model import (
-    HumanSpec,
     LEG_ACTUATED_JOINTS,
     TRUNK_ACTUATED_JOINTS,
+    HumanSpec,
     build_trainable_scene_xml,
 )
+from bvh_reference import load_bvh_references
 from config import default_biomechanics_env_config, resolve_project_path
 
 
 def load_qpos_from_mjdata_file(path: str | Path, expected_size: int) -> np.ndarray:
-    """Ucita QPOS blok iz MJDATA-style tekst fajla."""
+    """Ucita QPOS blok iz MJDATA-style tekst fajla.
+    ne korisitm, ovo je ideja da menjam pozu, al nisam se bavio"""
     qpos_path = resolve_project_path(path)
     text = qpos_path.read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -53,7 +54,7 @@ def load_qpos_from_mjdata_file(path: str | Path, expected_size: int) -> np.ndarr
         )
     return np.asarray(values, dtype=np.float64)
 
-class BiomechanicsJoystickEnv(mjx_env.MjxEnv):
+class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, da bi bio pravi env mora da ima reset i step
     """Joystick locomotion env za humanoida iz `mujoco-biomechanics`."""
 
     WORLD_GRAVITY = jp.array([0.0, 0.0, -1.0])
@@ -171,7 +172,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv):
     REWARD_MAX = 3.0
     FALL_REWARD = -25.0
 
-    def __init__(
+    def __init__( #ovo je sta se desi kad pozovem klasu
         self,
         env_version: str = "standard",
         human_spec: HumanSpec = HumanSpec(),
@@ -608,7 +609,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv):
         smoothed_action = (
             self._config.action_smoothing * policy_action
             + (1.0 - self._config.action_smoothing) * previous_action
-        )
+        ) # proveri da li ovo da radis
         motor_targets = self._default_ctrl + (smoothed_action * self._action_scale)
         data = self.step_with_joint_torque_injection(
             state.data,

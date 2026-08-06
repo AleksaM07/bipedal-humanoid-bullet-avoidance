@@ -26,8 +26,8 @@ from config import (
     DOMAIN_RANDOMIZATION_ID,
     PROJECT_ROOT,
     RUNS_DIR,
-    EnvConfig,
     TRAIN_DIAGNOSTIC_METRICS,
+    EnvConfig,
     TrainConfig,
     default_biomechanics_ppo_config,
     expand_reference_gait_files,
@@ -39,7 +39,7 @@ def logged_stage(name: str):
     """Loguje pocetak, kraj i trajanje jedne faze."""
     start_time = time.perf_counter()
     logger.info("stage start | {}", name)
-    try:
+    try: #stte masina
         yield
     finally:
         duration = time.perf_counter() - start_time
@@ -168,7 +168,7 @@ def configure_stdout_encoding() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
-def choose_device(name: str, allow_cpu: bool):
+def choose_device(name: str, allow_cpu: bool): #uvek gpu or quit man
     """Bira JAX uredjaj i eksplicitno odbija tihi fallback sa GPU-a na CPU."""
     if name == "cpu":
         return jax.devices("cpu")[0]
