@@ -1,0 +1,68 @@
+schema_version: 1
+dataset_id: cmu_walk_amp_initial_v1
+source_format: bvh
+
+motion_list_source:
+  path: BVH_walking_animation/tier1_debug_10.txt
+  sha256: auto
+
+skeleton_mapping:
+  path: configs/motion/cmu_to_biomechanics_v1.yaml
+
+feature_config:
+  path: configs/motion/amp_features_phase1_v2.yaml
+
+target:
+  xml_path: generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml
+  control_hz: 50
+
+preprocessing:
+  normalize_heading: true
+  remove_global_xy_for_features: true
+  preserve_root_height: true
+  coordinate_system:
+    bvh_up_axis: Y
+    bvh_forward_axis: Z
+    mujoco_up_axis: Z
+    mujoco_forward_axis: X
+    translation_units: inches_model_calibrated
+  scaling:
+    method: fixed_scale
+    fixed_scale: 0.0254
+    reasonable_min: 0.01
+    reasonable_max: 10.0
+  resample_method: linear_unwrap_angles
+  joint_limit_policy: warn
+  cache_enabled: true
+
+sampling:
+  distribution: uniform_by_clip
+  window_length: 2
+  frame_stride: 1
+
+validation:
+  max_root_speed_warning: 1.5
+  max_angular_jump_warning_rad: 1.0
+  min_valid_windows: 1
+
+clips:
+  - path: BVH_walking_animation/cmuconvert-max-01-09/02/02_01.bvh
+    enabled: true
+    tags: [walk, amp_initial, normal_speed]
+    amp_inclusion_reason: "Calibrated speed is plausible and retargeting has no joint-limit exceedance."
+    source: {dataset: CMU, clip_id: unknown, license_note: unknown}
+  - path: BVH_walking_animation/cmuconvert-max-01-09/05/05_01.bvh
+    enabled: true
+    tags: [walk, amp_initial, slow_speed]
+    amp_inclusion_reason: "Slow clean walking clip with no joint-limit exceedance."
+    source: {dataset: CMU, clip_id: unknown, license_note: unknown}
+  - path: BVH_walking_animation/cmuconvert-max-01-09/06/06_01.bvh
+    enabled: true
+    tags: [walk, amp_initial, normal_speed]
+    amp_inclusion_reason: "Useful normal walking variation; angular warning retained for report visibility."
+    source: {dataset: CMU, clip_id: unknown, license_note: unknown}
+  - path: BVH_walking_animation/cmuconvert-max-01-09/07/07_03.bvh
+    enabled: true
+    tags: [walk, amp_initial, normal_speed]
+    amp_inclusion_reason: "No joint-limit warning and reasonable calibrated speed."
+    source: {dataset: CMU, clip_id: unknown, license_note: unknown}

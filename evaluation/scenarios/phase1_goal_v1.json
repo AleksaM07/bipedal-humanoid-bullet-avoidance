@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "scenario_id": "short_front_seed0",
+      "seed": 0,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        1.0,
+        0.0
+      ],
+      "target_final_yaw": 0.0,
+      "time_limit": 500,
+      "category": "short_front"
+    },
+    {
+      "scenario_id": "long_front_seed1",
+      "seed": 1,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        1.25,
+        0.0
+      ],
+      "target_final_yaw": 0.0,
+      "time_limit": 500,
+      "category": "long_front"
+    },
+    {
+      "scenario_id": "lateral_seed2",
+      "seed": 2,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        1.5,
+        0.5
+      ],
+      "target_final_yaw": 0.0,
+      "time_limit": 500,
+      "category": "lateral"
+    },
+    {
+      "scenario_id": "behind_seed3",
+      "seed": 3,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        -1.75,
+        0.0
+      ],
+      "target_final_yaw": 0.0,
+      "time_limit": 500,
+      "category": "behind"
+    },
+    {
+      "scenario_id": "large_turn_seed4",
+      "seed": 4,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        -1.5,
+        1.5
+      ],
+      "target_final_yaw": 1.57079632679,
+      "time_limit": 500,
+      "category": "large_turn"
+    },
+    {
+      "scenario_id": "stop_and_orient_seed5",
+      "seed": 5,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        2.25,
+        0.5
+      ],
+      "target_final_yaw": 1.57079632679,
+      "time_limit": 500,
+      "category": "stop_and_orient"
+    },
+    {
+      "scenario_id": "connected_targets_seed6",
+      "seed": 6,
+      "initial_position": [
+        0.0,
+        0.0
+      ],
+      "initial_yaw": 0.0,
+      "target_position": [
+        2.5,
+        0.5
+      ],
+      "target_final_yaw": 1.57079632679,
+      "time_limit": 500,
+      "category": "connected_targets"
+    }
+  ]
+}

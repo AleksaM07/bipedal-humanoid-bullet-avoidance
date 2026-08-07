@@ -1,0 +1,47 @@
+schema_version: 2
+feature_config_id: amp_features_phase1_v2
+remove_global_xy: true
+remove_global_yaw: true
+frame: heading_local
+units:
+  root_height: meters_model_calibrated
+  velocities: meters_per_second_model_calibrated
+  joint_angles: radians
+  joint_velocities: radians_per_second
+
+groups:
+  root_height:
+    enabled: true
+  root_linear_velocity:
+    enabled: true
+    axes: [x, y, z]
+  root_angular_velocity:
+    enabled: true
+    axes: [x, y, z]
+  joint_positions:
+    enabled: true
+    joints:
+      - left_hip_x
+      - right_hip_x
+      - left_knee_z
+      - right_knee_z
+      - left_ankle_y
+      - right_ankle_y
+  joint_velocities:
+    enabled: true
+    joints:
+      - left_hip_x
+      - right_hip_x
+      - left_knee_z
+      - right_knee_z
+      - left_ankle_y
+      - right_ankle_y
+  body_positions:
+    enabled: false
+    bodies: []
+  body_velocities:
+    enabled: false
+    bodies: []
+  contacts_optional:
+    enabled: false
+    method: disabled

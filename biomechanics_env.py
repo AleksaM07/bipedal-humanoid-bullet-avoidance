@@ -1,4 +1,8 @@
 import re
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
 
@@ -9,6 +13,7 @@ import numpy as np
 from ml_collections import config_dict
 from mujoco import mjx
 from mujoco_playground._src import mjx_env
+from loguru import logger
 
 from biomechanics_model import (
     LEG_ACTUATED_JOINTS,
@@ -18,6 +23,68 @@ from biomechanics_model import (
 )
 from bvh_reference import load_bvh_references
 from config import default_biomechanics_env_config, resolve_project_path
+from curriculum import (
+    CurriculumConfig,
+    CurriculumState,
+    command_for_level,
+    command_hold_steps_for_level,
+    curriculum_performance_score,
+    update_curriculum_state,
+)
+from goal_locomotion import (
+    APPROACH,
+    GoalConfig,
+    GoalState,
+    goal_command,
+    goal_observation,
+    goal_reward,
+    init_goal_state,
+    update_goal_state,
+)
+from motion.dataset import load_processed_dataset
+from phase1_backends import (
+    make_data_kwargs,
+    put_model_for_backend,
+    select_data,
+)
+from phase1_termination import TERMINATION_REASON, TERMINATION_REASON_NAMES
+
+
+@contextmanager
+def _environment_stage(name: str):
+    """Log environment construction stages with a long-operation heartbeat."""
+    started = time.perf_counter()
+    start_timestamp = datetime.now(timezone.utc).isoformat()
+    stop = threading.Event()
+    logger.info(
+        "phase1 stage start | stage={} | timestamp={} | update_index=None | "
+        "transitions=0",
+        name,
+        start_timestamp,
+    )
+
+    def heartbeat() -> None:
+        while not stop.wait(30.0):
+            logger.info(
+                "[phase1_amp.train] stage={} elapsed={:.1f}s still_running=true",
+                name,
+                time.perf_counter() - started,
+            )
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=1.0)
+        logger.info(
+            "phase1 stage done | stage={} | timestamp={} | "
+            "duration_seconds={:.3f} | update_index=None | transitions=0",
+            name,
+            datetime.now(timezone.utc).isoformat(),
+            time.perf_counter() - started,
+        )
 
 
 def load_qpos_from_mjdata_file(path: str | Path, expected_size: int) -> np.ndarray:
@@ -182,16 +249,35 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         if config is None:
             config = default_biomechanics_env_config()
         super().__init__(config, config_overrides)
-        configured_xml_path = self._config.get("xml_path", None)
-        if configured_xml_path:
-            self._xml_path = resolve_project_path(configured_xml_path)
-        else:
-            self._xml_path = build_trainable_scene_xml(env_version, human_spec)
-        self._mj_model = mujoco.MjModel.from_xml_path(str(self._xml_path))
+        with _environment_stage("env/load_xml"):
+            configured_xml_path = self._config.get("xml_path", None)
+            if configured_xml_path:
+                self._xml_path = resolve_project_path(configured_xml_path)
+            else:
+                self._xml_path = build_trainable_scene_xml(env_version, human_spec)
+        with _environment_stage("env/build_mujoco_model"):
+            self._mj_model = mujoco.MjModel.from_xml_path(str(self._xml_path))
         self._mj_model.opt.timestep = self._sim_dt
         init_q = np.array(self._mj_model.keyframe("a-pose").qpos, copy=True)
         init_q = self._build_initial_qpos(init_q)
-        self._mjx_model = mjx.put_model(self._mj_model, impl=self._config.impl)
+        self._physics_backend = self._config.get(
+            "physics_backend",
+            "mjx_warp" if self._config.impl == "warp" else "mjx_jax",
+        )
+        with _environment_stage("env/convert_model_to_backend"):
+            try:
+                self._mjx_model = put_model_for_backend(
+                    self._mj_model,
+                    backend=self._physics_backend,
+                    graph_mode=self._config.get("warp_graph_mode", "warp"),
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    "Requested MuJoCo physics backend "
+                    f"{self._physics_backend!r} is unavailable or incompatible. "
+                    "No backend fallback was attempted.\n"
+                    f"Backend diagnostic: {exc}"
+                ) from exc
         self._init_q = jp.array(init_q)
         self._default_qpos = self._init_q[7:]
         self._actuator_qpos_indices = jp.array([
@@ -309,6 +395,8 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         self._bvh_reference_frame_counts = jp.array([1], dtype=jp.int32)
         self._bvh_reference_clip_count = 1
         self._configure_bvh_reference()
+        self._configure_phase1_task()
+        self._configure_motion_initialization()
         self._n_substeps = int(round(self._ctrl_dt / self._sim_dt))
         self._torso_body_id = self._mj_model.body("thorax").id
         self._head_body_id = self._mj_model.body("head").id
@@ -321,6 +409,43 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         ])
         self._configure_policy_observation_layout()
 
+    def _configure_phase1_task(self) -> None:
+        """Resolve immutable Phase 1 curriculum and goal settings."""
+        self._curriculum_config = CurriculumConfig()
+        dwell_steps = int(
+            round(float(self._config.goal_dwell_time_seconds) / self.dt)
+        )
+        self._goal_config = GoalConfig(
+            target_radius=float(self._config.goal_target_radius),
+            brake_radius=float(self._config.goal_brake_radius),
+            speed_tolerance=float(self._config.goal_speed_tolerance),
+            yaw_tolerance_rad=float(self._config.goal_yaw_tolerance_rad),
+            dwell_steps=dwell_steps,
+        )
+        if not np.isclose(dwell_steps * self.dt, 1.5, atol=1e-9):
+            raise ValueError(
+                "Phase 1 dwell must equal exactly 1.5 seconds in simulation time."
+            )
+
+    def _configure_motion_initialization(self) -> None:
+        """Load static retargeted motion arrays for optional random resets."""
+        self._motion_init_qpos = jp.reshape(self._init_q, (1, 1, -1))
+        self._motion_init_qvel = jp.zeros((1, 1, self._mjx_model.nv))
+        self._motion_init_frame_counts = jp.ones((1,), dtype=jp.int32)
+        if not self._config.get("random_motion_init", False):
+            return
+        dataset_path = self._config.get("motion_init_dataset", None)
+        if not dataset_path:
+            raise ValueError("random_motion_init requires motion_init_dataset.")
+        dataset = load_processed_dataset(dataset_path)
+        if dataset.qpos.shape[-1] != self._mjx_model.nq:
+            raise ValueError("Motion initialization qpos does not match canonical XML.")
+        if dataset.qvel.shape[-1] != self._mjx_model.nv:
+            raise ValueError("Motion initialization qvel does not match canonical XML.")
+        self._motion_init_qpos = jp.asarray(dataset.qpos)
+        self._motion_init_qvel = jp.asarray(dataset.qvel)
+        self._motion_init_frame_counts = jp.asarray(dataset.frame_counts)
+
     def _configure_policy_observation_layout(self) -> None:
         """Reconstruct the policy observation layout saved in a checkpoint."""
         self._include_gait_phase_observation = True
@@ -330,6 +455,9 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
 
         expected_size = self._config.get("policy_observation_size", None)
         if expected_size is None:
+            return
+
+        if self._config.get("goal_conditioned", False):
             return
 
         base_size = (
@@ -519,10 +647,21 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
 
     def reset(self, rng: jax.Array) -> mjx_env.State:
         """Resetuje humana u pocetnu pozu i uzorkuje joystick komandu."""
-        rng, command_key, pose_key, erfi_key, bias_key, gait_key, bvh_key = (
-            jax.random.split(rng, 7)
+        (
+            rng,
+            command_key,
+            pose_key,
+            erfi_key,
+            bias_key,
+            gait_key,
+            bvh_key,
+            motion_key,
+            heading_key,
+            goal_key,
+        ) = (
+            jax.random.split(rng, 10)
         )
-        qpos = self._init_q.at[2].set(self._standing_height())
+        qpos, qvel = self._sample_initial_state(motion_key, heading_key)
         pose_noise = (
             jax.random.uniform(
                 pose_key,
@@ -531,20 +670,54 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
                 maxval=1.0,
             )
             * self._init_actuator_noise
+            * float(self._config.get("state_perturbation_scale", 0.01))
+            / 0.01
         )
         qpos = qpos.at[self._actuator_qpos_indices].add(pose_noise)
-        qvel = jp.zeros(self._mjx_model.nv)
         ctrl = self._default_ctrl
-        data = mjx_env.make_data(
-            self._mjx_model,
+        data = mjx.make_data(
+            self._mj_model,
+            **make_data_kwargs(
+                self._physics_backend,
+                self._config.get("warp_naconmax", None),
+                self._config.get("warp_njmax", None),
+            ),
+        ).replace(
             qpos=qpos,
             qvel=qvel,
             ctrl=ctrl,
         )
         data = mjx.forward(self._mjx_model, data)
+        if (
+            self._config.get("random_motion_init", False)
+            and self._physics_backend != "mjx_warp"
+        ):
+            fallback_qpos = self._init_q.at[2].set(self._standing_height())
+            fallback_data = mjx.make_data(
+                self._mj_model,
+                **make_data_kwargs(
+                    self._physics_backend,
+                    self._config.get("warp_naconmax", None),
+                    self._config.get("warp_njmax", None),
+                ),
+            ).replace(
+                qpos=fallback_qpos,
+                qvel=jp.zeros(self._mjx_model.nv),
+                ctrl=ctrl,
+            )
+            fallback_data = mjx.forward(self._mjx_model, fallback_data)
+            invalid_motion_init = self._get_done(data)
+            data = jax.lax.cond(
+                invalid_motion_init,
+                lambda _: fallback_data,
+                lambda _: data,
+                operand=None,
+            )
+        qpos = data.qpos
         command = self.sample_command(command_key)
         info = {
             "rng": rng,
+            "warp_world_id": jp.array(0, dtype=jp.int32),
             "command": command,
             "last_action": jp.zeros(self.action_size),
             "episode_torque_offset": self.sample_episode_torque_offset(bias_key),
@@ -563,7 +736,13 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
                 maxval=int(self._bvh_reference_clip_count),
             ),
             "last_foot_xy": self._foot_xy(data),
+            "terminated": jp.array(False),
+            "truncated": jp.array(False),
+            "termination_reason": jp.array(TERMINATION_REASON.NONE, dtype=jp.int32),
         }
+        self._initialize_curriculum_info(info, command_key)
+        if self._config.get("goal_conditioned", False):
+            self._initialize_goal_info(info, data, goal_key)
         obs = self._get_obs(data, info)
         metrics = {
             "reward": jp.array(0.0),
@@ -588,7 +767,55 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             "done_tipped": jp.array(0.0),
             "done_invalid": jp.array(0.0),
             "done": jp.array(0.0),
+            "terminated": jp.array(0.0),
+            "truncated": jp.array(0.0),
+            "termination_reason": jp.array(0.0),
+            **{
+                f"termination/{name}": jp.array(0.0)
+                for name in TERMINATION_REASON_NAMES.values()
+            },
+            "curriculum/level": info["curriculum_level"].astype(jp.float32),
+            "curriculum/success_ema": info["curriculum_success_ema"],
         }
+        if self._config.get("curriculum_enabled", False):
+            metrics.update(
+                {
+                    "curriculum/score": jp.array(0.0),
+                    "curriculum/linear_tracking": jp.array(0.0),
+                    "curriculum/yaw_tracking": jp.array(0.0),
+                    "curriculum/stop_success": jp.array(0.0),
+                }
+            )
+        if self._config.get("goal_conditioned", False):
+            initial_goal_state = self._goal_state_from_info(info)
+            reset_reward_breakdown, reset_goal_terms = self._get_goal_reward_breakdown(
+                data,
+                jp.zeros(self.action_size),
+                jp.zeros(self.action_size),
+                info,
+                initial_goal_state,
+                initial_goal_state,
+            )
+            metrics.update(
+                {
+                    "goal/distance": info["previous_target_distance"],
+                    "goal/yaw_error": jp.array(0.0),
+                    "goal/success": jp.array(0.0),
+                    "goal/connected_goals_count": jp.array(0.0),
+                    "goal/dwell_counter": jp.array(0.0),
+                    "goal/dwell_valid": jp.array(0.0),
+                    "goal/level": info["goal_level"].astype(jp.float32),
+                    **reset_goal_terms,
+                }
+            )
+        else:
+            reset_reward_breakdown = self._get_reward_breakdown(
+                data,
+                jp.zeros(self.action_size),
+                jp.zeros(self.action_size),
+                info,
+            )
+        self._add_reward_metrics(metrics, reset_reward_breakdown)
         return mjx_env.State(
             data,
             obs,
@@ -598,10 +825,410 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             info,
         )
 
+    def _sample_initial_state(
+        self,
+        motion_key: jax.Array,
+        heading_key: jax.Array,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Sample standing or a valid retargeted motion phase and heading."""
+        clip_key, frame_key, use_key = jax.random.split(motion_key, 3)
+        clip_id = jax.random.randint(
+            clip_key,
+            shape=(),
+            minval=0,
+            maxval=self._motion_init_qpos.shape[0],
+        )
+        frame_id = jax.random.randint(
+            frame_key,
+            shape=(),
+            minval=0,
+            maxval=self._motion_init_frame_counts[clip_id],
+        )
+        motion_qpos = self._motion_init_qpos[clip_id, frame_id]
+        motion_qvel = self._motion_init_qvel[clip_id, frame_id]
+        standing_qpos = self._init_q.at[2].set(self._standing_height())
+        use_motion = (
+            self._config.get("random_motion_init", False)
+            and jax.random.bernoulli(
+                use_key,
+                p=float(self._config.get("motion_init_probability", 0.8)),
+            )
+        )
+        qpos = jp.where(use_motion, motion_qpos, standing_qpos)
+        qvel = jp.where(use_motion, motion_qvel, jp.zeros(self._mjx_model.nv))
+        qpos = qpos.at[:2].set(jp.zeros(2))
+        if self._config.get("random_heading_init", False):
+            yaw = jax.random.uniform(heading_key, minval=-jp.pi, maxval=jp.pi)
+            qpos = qpos.at[3:7].set(self._apply_heading(qpos[3:7], yaw))
+            c, s = jp.cos(yaw), jp.sin(yaw)
+            world_linear = qvel[:3]
+            rotated_linear = jp.array(
+                [
+                    c * world_linear[0] - s * world_linear[1],
+                    s * world_linear[0] + c * world_linear[1],
+                    world_linear[2],
+                ]
+            )
+            qvel = qvel.at[:3].set(rotated_linear)
+        return qpos, qvel
+
+    @staticmethod
+    def _apply_heading(quaternion: jax.Array, yaw: jax.Array) -> jax.Array:
+        """Left-multiply a MuJoCo [w, x, y, z] quaternion by world yaw."""
+        half = 0.5 * yaw
+        yaw_quat = jp.array([jp.cos(half), 0.0, 0.0, jp.sin(half)])
+        w1, x1, y1, z1 = yaw_quat
+        w2, x2, y2, z2 = quaternion
+        result = jp.array(
+            [
+                w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+                w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+                w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            ]
+        )
+        return result / jp.maximum(jp.linalg.norm(result), 1e-8)
+
+    def _root_yaw(self, data: mjx.Data) -> jax.Array:
+        w, x, y, z = data.qpos[3:7]
+        return jp.arctan2(
+            2.0 * (w * z + x * y),
+            1.0 - 2.0 * (y * y + z * z),
+        )
+
+    def _initialize_curriculum_info(self, info: dict, rng: jax.Array) -> None:
+        level = jp.array(
+            int(self._config.get("curriculum_start_level", 0)),
+            dtype=jp.int32,
+        )
+        info.update(
+            {
+                "curriculum_level": level,
+                "curriculum_success_ema": jp.array(0.0),
+                "curriculum_episodes_at_level": jp.array(0, dtype=jp.int32),
+                "curriculum_success_count": jp.array(0, dtype=jp.int32),
+                "curriculum_failure_count": jp.array(0, dtype=jp.int32),
+                "curriculum_promotion_count": jp.array(0, dtype=jp.int32),
+                "curriculum_demotion_count": jp.array(0, dtype=jp.int32),
+                "command_hold_counter": jp.array(0, dtype=jp.int32),
+                "last_amp_style": jp.array(0.0),
+            }
+        )
+        if self._config.get("curriculum_enabled", False):
+            info["command"] = command_for_level(
+                rng,
+                level[None],
+                self._curriculum_config,
+            )[0]
+
+    def _initialize_goal_info(
+        self,
+        info: dict,
+        data: mjx.Data,
+        rng: jax.Array,
+    ) -> None:
+        goal_level = jp.array(
+            int(self._config.get("goal_start_level", 0)),
+            dtype=jp.int32,
+        )
+        goal_state = init_goal_state(
+            rng,
+            data.qpos[:2][None, :],
+            self._root_yaw(data)[None],
+            goal_level[None],
+            self._goal_config,
+        )
+        self._store_goal_state(info, goal_state)
+        info.update(
+            {
+                "goal_level": goal_level,
+                "goal_success_ema": jp.array(0.0),
+                "goals_at_level": jp.array(0, dtype=jp.int32),
+                "goal_promotion_count": jp.array(0, dtype=jp.int32),
+            }
+        )
+        info["command"] = goal_command(
+            goal_state,
+            data.qpos[:2][None, :],
+            self._root_yaw(data)[None],
+            self._goal_config,
+        )[0]
+
+    @staticmethod
+    def _goal_state_from_info(info: dict) -> GoalState:
+        return GoalState(
+            target_xy=info["target_position"][None, :],
+            final_yaw=info["target_final_yaw"][None],
+            phase=info["goal_phase"][None],
+            dwell_counter=info["dwell_counter"][None],
+            previous_distance=info["previous_target_distance"][None],
+            connected_goals_count=info["connected_goals_count"][None],
+        )
+
+    @staticmethod
+    def _store_goal_state(info: dict, state: GoalState) -> None:
+        info["target_position"] = state.target_xy[0]
+        info["target_final_yaw"] = state.final_yaw[0]
+        info["goal_phase"] = state.phase[0]
+        info["dwell_counter"] = state.dwell_counter[0]
+        info["previous_target_distance"] = state.previous_distance[0]
+        info["connected_goals_count"] = state.connected_goals_count[0]
+
+    def _curriculum_state_from_info(self, info: dict) -> CurriculumState:
+        return CurriculumState(
+            level=info["curriculum_level"][None],
+            success_ema=info["curriculum_success_ema"][None],
+            episodes_at_level=info["curriculum_episodes_at_level"][None],
+            episode_success_count=info["curriculum_success_count"][None],
+            episode_failure_count=info["curriculum_failure_count"][None],
+            promotion_count=info["curriculum_promotion_count"][None],
+            demotion_count=info["curriculum_demotion_count"][None],
+        )
+
+    @staticmethod
+    def _store_curriculum_state(info: dict, state: CurriculumState) -> None:
+        info["curriculum_level"] = state.level[0]
+        info["curriculum_success_ema"] = state.success_ema[0]
+        info["curriculum_episodes_at_level"] = state.episodes_at_level[0]
+        info["curriculum_success_count"] = state.episode_success_count[0]
+        info["curriculum_failure_count"] = state.episode_failure_count[0]
+        info["curriculum_promotion_count"] = state.promotion_count[0]
+        info["curriculum_demotion_count"] = state.demotion_count[0]
+
+    @staticmethod
+    def _select_curriculum_state(
+        condition: jax.Array,
+        candidate: CurriculumState,
+        current: CurriculumState,
+    ) -> CurriculumState:
+        choose = lambda new, old: jp.where(condition, new, old)
+        return CurriculumState(
+            level=choose(candidate.level, current.level),
+            success_ema=choose(candidate.success_ema, current.success_ema),
+            episodes_at_level=choose(
+                candidate.episodes_at_level,
+                current.episodes_at_level,
+            ),
+            episode_success_count=choose(
+                candidate.episode_success_count,
+                current.episode_success_count,
+            ),
+            episode_failure_count=choose(
+                candidate.episode_failure_count,
+                current.episode_failure_count,
+            ),
+            promotion_count=choose(
+                candidate.promotion_count,
+                current.promotion_count,
+            ),
+            demotion_count=choose(
+                candidate.demotion_count,
+                current.demotion_count,
+            ),
+        )
+
+    def _advance_curriculum(
+        self,
+        info: dict,
+        data: mjx.Data,
+        rng: jax.Array,
+    ) -> dict[str, jax.Array]:
+        """Update one env's curriculum at a stable command-window boundary."""
+        level = info["curriculum_level"]
+        hold_steps = command_hold_steps_for_level(
+            level,
+            self._curriculum_config,
+        )
+        should_resample = info["command_hold_counter"] + 1 >= hold_steps
+        measured = self._measured_command(data)
+        linear_error = jp.sum(jp.square(info["command"][:2] - measured[:2]))
+        yaw_error = jp.square(info["command"][2] - measured[2])
+        linear_tracking = jp.exp(-linear_error / self._config.tracking_sigma)
+        yaw_tracking = jp.exp(-yaw_error / self._config.tracking_sigma)
+        upright = jp.clip(self._torso_up(data), 0.0, 1.0)
+        stop_requested = jp.linalg.norm(info["command"]) < 0.05
+        stop_success = jp.where(
+            stop_requested,
+            (jp.linalg.norm(measured) < 0.15).astype(jp.float32),
+            jp.array(1.0),
+        )
+        style_quality = jp.clip(info["last_amp_style"] / 0.2, 0.0, 1.0)
+        survived = (~self._get_done(data)).astype(jp.float32)
+        score = curriculum_performance_score(
+            survived=survived,
+            linear_tracking=linear_tracking,
+            yaw_tracking=yaw_tracking,
+            upright=upright,
+            style_quality=style_quality,
+            stop_success=stop_success,
+            config=self._curriculum_config,
+        )
+        current = self._curriculum_state_from_info(info)
+        candidate = update_curriculum_state(
+            current,
+            success=(score >= 0.75)[None],
+            failure=((score < 0.35) | self._get_done(data))[None],
+            config=self._curriculum_config,
+        )
+        updated = self._select_curriculum_state(
+            should_resample,
+            candidate,
+            current,
+        )
+        self._store_curriculum_state(info, updated)
+        sampled_command = command_for_level(
+            rng,
+            updated.level,
+            self._curriculum_config,
+        )[0]
+        info["command"] = jp.where(
+            should_resample,
+            sampled_command,
+            info["command"],
+        )
+        info["command_hold_counter"] = jp.where(
+            should_resample,
+            0,
+            info["command_hold_counter"] + 1,
+        )
+        return {
+            "curriculum/score": score,
+            "curriculum/linear_tracking": linear_tracking,
+            "curriculum/yaw_tracking": yaw_tracking,
+            "curriculum/stop_success": stop_success,
+        }
+
+    def _advance_goal(
+        self,
+        info: dict,
+        data: mjx.Data,
+        rng: jax.Array,
+    ) -> tuple[GoalState, GoalState, dict[str, jax.Array]]:
+        old_state = self._goal_state_from_info(info)
+        root_xy = data.qpos[:2][None, :]
+        root_yaw = self._root_yaw(data)[None]
+        speed = jp.linalg.norm(data.qvel[:2])[None]
+        new_state, goal_metrics = update_goal_state(
+            rng,
+            old_state,
+            root_xy,
+            root_yaw,
+            speed,
+            info["goal_level"][None],
+            self._goal_config,
+            upright=self._torso_up(data)[None],
+        )
+        self._store_goal_state(info, new_state)
+        success = goal_metrics["goal/success"][0] > 0.5
+        goals_at_level = info["goals_at_level"] + success.astype(jp.int32)
+        success_ema = jp.where(
+            success,
+            0.8 * info["goal_success_ema"] + 0.2,
+            info["goal_success_ema"],
+        )
+        promote = (
+            success
+            & (goals_at_level >= 3)
+            & (success_ema >= 0.45)
+            & (info["goal_level"] < 6)
+        )
+        info["goal_level"] = jp.where(
+            promote,
+            info["goal_level"] + 1,
+            info["goal_level"],
+        )
+        info["goals_at_level"] = jp.where(promote, 0, goals_at_level)
+        info["goal_success_ema"] = jp.where(promote, 0.0, success_ema)
+        info["goal_promotion_count"] += promote.astype(jp.int32)
+        if self._config.get("curriculum_enabled", False):
+            current = self._curriculum_state_from_info(info)
+            candidate = update_curriculum_state(
+                current,
+                success=success[None],
+                failure=jp.array([False]),
+                config=self._curriculum_config,
+            )
+            updated = self._select_curriculum_state(
+                success,
+                candidate,
+                current,
+            )
+            self._store_curriculum_state(info, updated)
+        info["command"] = goal_command(
+            new_state,
+            root_xy,
+            root_yaw,
+            self._goal_config,
+        )[0]
+        return old_state, new_state, {
+            key: value[0] for key, value in goal_metrics.items()
+        }
+
+    def _get_goal_reward_breakdown(
+        self,
+        data: mjx.Data,
+        action: jax.Array,
+        previous_action: jax.Array,
+        info: dict,
+        old_goal_state: GoalState,
+        new_goal_state: GoalState,
+    ) -> tuple[dict[str, jax.Array], dict[str, jax.Array]]:
+        """Compose the production goal task with shared physical costs."""
+        task_total, goal_terms = goal_reward(
+            old_goal_state,
+            new_goal_state,
+            data.qpos[:2][None, :],
+            self._root_yaw(data)[None],
+            jp.linalg.norm(data.qvel[:2])[None],
+            jp.zeros((1,)),
+            self._goal_config,
+        )
+        task_total = task_total[0]
+        goal_terms = {key: value[0] for key, value in goal_terms.items()}
+        shared = self._get_reward_breakdown(data, action, previous_action, info)
+        components = {
+            "goal/progress": goal_terms["reward/goal_progress"],
+            "goal/braking": goal_terms["reward/braking"],
+            "goal/approach_orientation": goal_terms["reward/approach_orientation"],
+            "goal/final_orientation": goal_terms["reward/final_orientation"],
+            "goal/dwell": goal_terms["reward/dwell"],
+            "goal/success_bonus": goal_terms["reward/success_bonus"],
+            "style/amp": jp.array(0.0),
+            "stability/shared": shared["group/stability"],
+            "regularization/contact": shared["group/contact"],
+            "regularization/action": shared["group/regularization"],
+        }
+        pre_override_total = sum(components.values())
+        clipped_total = jp.clip(pre_override_total, self.REWARD_MIN, self.REWARD_MAX)
+        final_total = jp.where(self._get_done(data), self.FALL_REWARD, clipped_total)
+        termination = final_total - clipped_total
+        grouped = {
+            "task": task_total,
+            "style_reference": jp.array(0.0),
+            "stability": shared["group/stability"],
+            "contact": shared["group/contact"],
+            "regularization": shared["group/regularization"],
+            "termination": termination,
+        }
+        total_abs = sum(jp.abs(value) for value in components.values()) + jp.abs(termination) + 1e-6
+        breakdown = {
+            "pre_override_total": pre_override_total,
+            "clipped_total": clipped_total,
+            "final_total": final_total,
+            "termination/terminal_override": termination,
+            "total_abs_weighted": total_abs,
+            **{f"component/{key}": value for key, value in components.items()},
+            **{f"group/{key}": value for key, value in grouped.items()},
+        }
+        return breakdown, goal_terms
+
     def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
         """Izvrsi jedan locomotion korak za zadatu akciju politike."""
         info = dict(state.info)
-        info["rng"], rfi_key, command_key = jax.random.split(info["rng"], 3)
+        info["rng"], rfi_key, command_key, goal_key = jax.random.split(
+            info["rng"],
+            4,
+        )
 
         action = jp.nan_to_num(action, nan=0.0, posinf=1.0, neginf=-1.0)
         policy_action = jp.clip(action, -1.0, 1.0)
@@ -619,12 +1246,27 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             info["use_rfi"],
         )
 
+        curriculum_metrics: dict[str, jax.Array] = {}
+        goal_metrics: dict[str, jax.Array] = {}
+        old_goal_state = None
+        new_goal_state = None
         should_resample = info["step"] > self._config.command_resample_steps
-        info["command"] = jp.where(
-            should_resample,
-            self.sample_command(command_key),
-            info["command"],
-        )
+        if self._config.get("goal_conditioned", False):
+            old_goal_state, new_goal_state, goal_metrics = self._advance_goal(
+                info,
+                data,
+                goal_key,
+            )
+            should_resample = jp.array(False)
+        elif self._config.get("curriculum_enabled", False):
+            curriculum_metrics = self._advance_curriculum(info, data, command_key)
+            should_resample = jp.array(False)
+        else:
+            info["command"] = jp.where(
+                should_resample,
+                self.sample_command(command_key),
+                info["command"],
+            )
         info["last_action"] = smoothed_action
         info["step"] = jp.where(should_resample, 0, info["step"] + 1)
         info["gait_step"] = jp.mod(
@@ -634,9 +1276,31 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
 
         obs = self._get_obs(data, info)
 
-        reward = self._get_reward(data, smoothed_action, previous_action, info)
+        goal_reward_metrics: dict[str, jax.Array] = {}
+        if self._config.get("goal_conditioned", False):
+            reward_breakdown, goal_reward_metrics = self._get_goal_reward_breakdown(
+                data,
+                smoothed_action,
+                previous_action,
+                info,
+                old_goal_state,
+                new_goal_state,
+            )
+        else:
+            reward_breakdown = self._get_reward_breakdown(
+                data,
+                smoothed_action,
+                previous_action,
+                info,
+            )
+        reward = reward_breakdown["final_total"]
         done = self._get_done(data)
         done_low_height, done_tipped, done_invalid = self._get_done_reasons(data)
+        termination_reason = self._get_termination_reason(data)
+        terminated = done
+        info["terminated"] = terminated
+        info["truncated"] = jp.array(False)
+        info["termination_reason"] = termination_reason
         foot_slip = self._get_foot_slip_cost(data, info)
         swing_drag = self._get_swing_foot_drag_cost(data, info)
         swing_clearance = self._get_swing_clearance(data, info)
@@ -670,6 +1334,21 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         metrics["done_tipped"] = done_tipped.astype(reward.dtype)
         metrics["done_invalid"] = done_invalid.astype(reward.dtype)
         metrics["done"] = done.astype(reward.dtype)
+        metrics["terminated"] = terminated.astype(reward.dtype)
+        metrics["truncated"] = jp.array(0.0, dtype=reward.dtype)
+        metrics["termination_reason"] = termination_reason.astype(reward.dtype)
+        metrics.update(curriculum_metrics)
+        metrics.update(goal_metrics)
+        metrics.update(goal_reward_metrics)
+        metrics["curriculum/level"] = info["curriculum_level"].astype(reward.dtype)
+        metrics["curriculum/success_ema"] = info["curriculum_success_ema"]
+        if self._config.get("goal_conditioned", False):
+            metrics["goal/level"] = info["goal_level"].astype(reward.dtype)
+        for reason_code, reason_name in TERMINATION_REASON_NAMES.items():
+            metrics[f"termination/{reason_name}"] = (
+                (termination_reason == reason_code) & done
+            ).astype(reward.dtype)
+        self._add_reward_metrics(metrics, reward_breakdown)
         info["last_foot_xy"] = self._foot_xy(data)
 
         return state.replace(
@@ -840,11 +1519,19 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         projected_gravity = self._projected_gravity(data)
         joint_pos = data.qpos[7:] - self._default_qpos
         joint_vel = data.qvel[6:]
+        task_observation = info["command"]
+        if self._config.get("goal_conditioned", False):
+            task_observation = goal_observation(
+                self._goal_state_from_info(info),
+                data.qpos[:2][None, :],
+                self._root_yaw(data)[None],
+                include_phase=bool(self._config.get("goal_include_phase", False)),
+            )[0]
         state_parts = [
             local_linvel,
             local_angvel,
             projected_gravity,
-            info["command"],
+            task_observation,
             joint_pos,
             joint_vel,
             info["last_action"],
@@ -860,16 +1547,36 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         if not self._config.get("policy_observation_dict", True):
             return state_obs
 
-        privileged_obs = jp.concatenate([
+        privileged_parts = [
             state_obs,
             data.qpos[:3],
             data.qvel[:6],
             self._gymnasium_privileged_obs(data),
             data.qfrc_actuator[self._actuator_dof_indices],
             self._foot_positions(data).reshape(-1),
-            self._foot_contact(data),
+            self._foot_contact(data, info),
             self._action_scale,
-        ])
+        ]
+        if self._config.get("goal_conditioned", False):
+            privileged_parts.append(
+                jp.concatenate(
+                    [
+                        data.qpos[:2],
+                        info["target_position"],
+                        jp.array([info["target_final_yaw"]]),
+                        jp.array([info["goal_phase"]], dtype=jp.float32),
+                        jp.array([info["curriculum_level"]], dtype=jp.float32),
+                        jp.array(
+                            [
+                                info["dwell_counter"]
+                                / float(self._goal_config.dwell_steps)
+                            ],
+                            dtype=jp.float32,
+                        ),
+                    ]
+                )
+            )
+        privileged_obs = jp.concatenate(privileged_parts)
         privileged_obs = jp.nan_to_num(
             privileged_obs,
             nan=0.0,
@@ -923,6 +1630,21 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         info: dict,
     ) -> jax.Array:
         """Nagrada za joystick hod: prati command vektor, stabilnost je uslov."""
+        return self._get_reward_breakdown(
+            data,
+            action,
+            previous_action,
+            info,
+        )["final_total"]
+
+    def _get_reward_breakdown(
+        self,
+        data: mjx.Data,
+        action: jax.Array,
+        previous_action: jax.Array,
+        info: dict,
+    ) -> dict[str, jax.Array]:
+        """Return weighted reward components without changing the formula."""
         local_linvel = self._local_root_linvel(data)
         local_angvel = self._local_root_angvel(data)
         measured_command = self._measured_command(data)
@@ -1017,46 +1739,116 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             velocity_tracking_scale = 0.8
             forward_progress_scale = 0.25
         height_cost = self.LOW_HEIGHT_COST_SCALE * jp.square(low_height)
-        reward = (
-            self.ALIVE_REWARD_SCALE
-            + velocity_tracking_scale * tracking
-            + forward_progress_scale * command_progress
-            + self.UPRIGHT_REWARD_SCALE * upright
-            + self.HEAD_UP_REWARD_SCALE * head_up
-            + base_height_reward
-            + posture_reward
-            + variable_posture_reward
-            + gait_reward
-            + reference_gait_reward
-            + reference_velocity_reward
-            - stuck_penalty
-            - action_cost
-            - action_rate_cost
-            - trunk_posture_cost
-            - variable_posture_cost
-            - contact_force_cost
-            - foot_slip_cost
-            - swing_drag_cost
-            - swing_clearance_deficit_cost
-            - height_cost
-            - overspeed_cost
-            - idle_motion_cost
-            - vertical_velocity_cost
-            - angular_velocity_cost
-        )
-        reward = jp.clip(reward, self.REWARD_MIN, self.REWARD_MAX)
-        reward = jp.nan_to_num(
-            reward,
+        components = {
+            "task/alive": jp.array(self.ALIVE_REWARD_SCALE),
+            "task/velocity_tracking": velocity_tracking_scale * tracking,
+            "task/command_progress": forward_progress_scale * command_progress,
+            "task/stuck_penalty": -stuck_penalty,
+            "style_reference/gait": gait_reward,
+            "style_reference/reference_gait": reference_gait_reward,
+            "style_reference/reference_velocity": reference_velocity_reward,
+            "stability/upright": self.UPRIGHT_REWARD_SCALE * upright,
+            "stability/head_up": self.HEAD_UP_REWARD_SCALE * head_up,
+            "stability/base_height": base_height_reward,
+            "stability/posture": posture_reward,
+            "stability/variable_posture": variable_posture_reward,
+            "stability/height_cost": -height_cost,
+            "contact/contact_force": -contact_force_cost,
+            "contact/foot_slip": -foot_slip_cost,
+            "contact/swing_drag": -swing_drag_cost,
+            "contact/swing_clearance_deficit": -swing_clearance_deficit_cost,
+            "regularization/action": -action_cost,
+            "regularization/action_rate": -action_rate_cost,
+            "regularization/trunk_posture": -trunk_posture_cost,
+            "regularization/variable_posture_cost": -variable_posture_cost,
+            "regularization/overspeed": -overspeed_cost,
+            "regularization/idle_motion": -idle_motion_cost,
+            "regularization/vertical_velocity": -vertical_velocity_cost,
+            "regularization/angular_velocity": -angular_velocity_cost,
+        }
+        pre_override_total = sum(components.values())
+        clipped_total = jp.clip(pre_override_total, self.REWARD_MIN, self.REWARD_MAX)
+        clipped_total = jp.nan_to_num(
+            clipped_total,
             nan=0.0,
             posinf=self.REWARD_MAX,
             neginf=self.REWARD_MIN,
         )
-        return jp.where(self._get_done(data), self.FALL_REWARD, reward)
+        final_total = jp.where(self._get_done(data), self.FALL_REWARD, clipped_total)
+        terminal_override = final_total - clipped_total
+        grouped = {
+            "task": sum(
+                value for key, value in components.items() if key.startswith("task/")
+            ),
+            "style_reference": sum(
+                value
+                for key, value in components.items()
+                if key.startswith("style_reference/")
+            ),
+            "stability": sum(
+                value
+                for key, value in components.items()
+                if key.startswith("stability/")
+            ),
+            "contact": sum(
+                value for key, value in components.items() if key.startswith("contact/")
+            ),
+            "regularization": sum(
+                value
+                for key, value in components.items()
+                if key.startswith("regularization/")
+            ),
+            "termination": terminal_override,
+        }
+        total_abs = sum(jp.abs(value) for value in components.values()) + jp.abs(
+            terminal_override
+        )
+        total_abs = total_abs + 1e-6
+        breakdown = {
+            "pre_override_total": pre_override_total,
+            "clipped_total": clipped_total,
+            "final_total": final_total,
+            "termination/terminal_override": terminal_override,
+            "total_abs_weighted": total_abs,
+        }
+        breakdown.update({f"component/{key}": value for key, value in components.items()})
+        breakdown.update({f"group/{key}": value for key, value in grouped.items()})
+        return breakdown
+
+    def _add_reward_metrics(
+        self,
+        metrics: dict[str, jax.Array],
+        reward_breakdown: dict[str, jax.Array],
+    ) -> None:
+        """Expose reward decomposition diagnostics as opt-in training metrics."""
+        total_abs = reward_breakdown["total_abs_weighted"]
+        metrics["reward/pre_override_total"] = reward_breakdown["pre_override_total"]
+        metrics["reward/final_total"] = reward_breakdown["final_total"]
+        for key, value in reward_breakdown.items():
+            if key.startswith("component/") or key.startswith("group/"):
+                metric_key = f"reward/{key}"
+                metrics[metric_key] = value
+                metrics[f"{metric_key}/abs_weighted_contribution"] = jp.abs(value)
+                metrics[f"{metric_key}/abs_share"] = jp.abs(value) / total_abs
+                metrics[f"{metric_key}/raw"] = value
+                metrics[f"{metric_key}/weighted"] = value
+                metrics[f"{metric_key}/std"] = jp.zeros_like(value)
+                metrics[f"{metric_key}/min"] = value
+                metrics[f"{metric_key}/max"] = value
 
     def _get_done(self, data: mjx.Data) -> jax.Array:
         """Zavrsi epizodu ako human padne ili numerika ode u NaN."""
         too_low, tipped_over, invalid = self._get_done_reasons(data)
         return too_low | tipped_over | invalid
+
+    def _get_termination_reason(self, data: mjx.Data) -> jax.Array:
+        """Return stable integer termination reason with no strings in JIT."""
+        too_low, tipped_over, invalid = self._get_done_reasons(data)
+        reason = jp.array(TERMINATION_REASON.NONE, dtype=jp.int32)
+        reason = jp.where(tipped_over, TERMINATION_REASON.FALL_TORSO_TIP, reason)
+        reason = jp.where(too_low, TERMINATION_REASON.FALL_LOW_ROOT, reason)
+        reason = jp.where(invalid, TERMINATION_REASON.NUMERICAL_FAILURE, reason)
+        return reason
 
     def _get_done_reasons(
         self,
@@ -1103,7 +1895,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         """Nagradi swing clearance i stance contact u fazi koraka."""
         left_swing = self._is_left_swing(info)
         foot_heights = self._foot_heights(data)
-        foot_contact = self._foot_contact(data)
+        foot_contact = self._foot_contact(data, info)
         stance_contact = jp.where(left_swing, foot_contact[1], foot_contact[0])
         relative_clearance = self._get_swing_clearance(data, info)
         clearance_reward = jp.clip(
@@ -1122,7 +1914,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
     def _get_swing_foot_drag_cost(self, data: mjx.Data, info: dict) -> jax.Array:
         """Kazni kada swing noga ostane zalepljena za pod umesto da se podigne."""
         left_swing = self._is_left_swing(info)
-        foot_contact = self._foot_contact(data)
+        foot_contact = self._foot_contact(data, info)
         swing_contact = jp.where(left_swing, foot_contact[0], foot_contact[1])
         command_active = jp.linalg.norm(info["command"]) > self.STUCK_COMMAND_THRESHOLD
         return jp.where(command_active, swing_contact, 0.0)
@@ -1304,12 +2096,26 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         """World Z visine centara oba foot-sole geom-a."""
         return self._foot_positions(data)[:, 2]
 
-    def _foot_contact(self, data: mjx.Data) -> jax.Array:
+    def _foot_contact(self, data: mjx.Data, info: dict) -> jax.Array:
         """Kontakt stopala sa podom iz MuJoCo contact parova, ne samo iz visine."""
-        contact_geom = data.contact.geom
+        if self._physics_backend == "mjx_warp":
+            # Integrated MJX-Warp keeps contact arrays on its implementation
+            # object. worldid is required because naconmax spans every world.
+            warp_data = data._impl
+            contact_geom = warp_data.contact__geom
+            contact_distance = warp_data.contact__dist
+            contact_world = warp_data.contact__worldid
+            world_id = info.get("warp_world_id", jp.array(0, dtype=jp.int32))
+            valid_world = contact_world == world_id
+        else:
+            contact_geom = data.contact.geom
+            contact_distance = data.contact.dist
+            valid_world = jp.ones(contact_distance.shape, dtype=bool)
         geom_a = contact_geom[:, 0]
         geom_b = contact_geom[:, 1]
-        valid_contact = data.contact.dist <= self.FOOT_CONTACT_DISTANCE
+        valid_contact = (
+            (contact_distance <= self.FOOT_CONTACT_DISTANCE) & valid_world
+        )
 
         def touches_floor(foot_geom_id: int) -> jax.Array:
             foot_floor = (
@@ -1328,7 +2134,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         foot_velocity_xy = (self._foot_xy(data) - info["last_foot_xy"]) / self.dt
         slip_speed = jp.linalg.norm(foot_velocity_xy, axis=1)
         slip_speed = jp.maximum(slip_speed - self.FOOT_SLIP_FREE_SPEED, 0.0)
-        return jp.sum(jp.square(slip_speed) * self._foot_contact(data))
+        return jp.sum(jp.square(slip_speed) * self._foot_contact(data, info))
 
     def _get_contact_force_cost(self, data: mjx.Data) -> jax.Array:
         """Gymnasium-style mala kazna za prevelike spoljne kontakt sile."""
@@ -1397,6 +2203,65 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
     @property
     def xml_path(self) -> str:
         return str(self._xml_path)
+
+    @property
+    def goal_obs_dim(self) -> int:
+        if not self._config.get("goal_conditioned", False):
+            return 0
+        return 6 if self._config.get("goal_include_phase", False) else 5
+
+    @property
+    def actor_observation_layout(self) -> list[dict[str, int | str]]:
+        """Machine-readable actor field layout in concatenation order."""
+        task_name = "goal_local" if self.goal_obs_dim else "command"
+        task_size = self.goal_obs_dim or 3
+        fields: list[tuple[str, int]] = [
+            ("local_linear_velocity", 3),
+            ("local_angular_velocity", 3),
+            ("projected_gravity", 3),
+            (task_name, task_size),
+        ]
+        if self._include_gait_phase_observation:
+            fields.append(("gait_clock_sin_cos", 2))
+        if self._include_reference_target_observation:
+            fields.append(("reference_joint_target_delta", self.action_size))
+        fields.extend(
+            [
+                ("joint_position_offset", self._mj_model.nq - 7),
+                ("joint_velocity", self._mj_model.nv - 6),
+                ("previous_action", self.action_size),
+            ]
+        )
+        layout = []
+        offset = 0
+        for name, size in fields:
+            layout.append({"name": name, "start": offset, "end": offset + size})
+            offset += size
+        return layout
+
+    @property
+    def critic_only_observation_layout(self) -> list[str]:
+        fields = [
+            "root_position_xyz",
+            "root_velocity_6d",
+            "body_inertias_velocities_external_forces",
+            "actuator_forces",
+            "foot_positions",
+            "foot_contacts",
+            "action_scale",
+        ]
+        if self._config.get("goal_conditioned", False):
+            fields.extend(
+                [
+                    "global_robot_xy",
+                    "global_target_xy",
+                    "exact_target_yaw",
+                    "goal_phase",
+                    "curriculum_level",
+                    "dwell_progress",
+                ]
+            )
+        return fields
 
     @property
     def action_size(self) -> int:

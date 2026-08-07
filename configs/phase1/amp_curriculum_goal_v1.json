@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "experiment_id": "phase1_amp_curriculum_goal_v1",
+  "comparison": "C_AMP_curriculum_goal",
+  "preset": "phase1_goal_locomotion_v16",
+  "training_mode": "phase1_amp_goal",
+  "physics_backend": "mjx_jax",
+  "timesteps": 50000000,
+  "num_envs": 512,
+  "batch_size": 512,
+  "seeds": [7, 17, 27],
+  "scenario_manifest": "evaluation/scenarios/phase1_goal_v1.json",
+  "budget_class": "phase1_main_50m_transitions"
+}

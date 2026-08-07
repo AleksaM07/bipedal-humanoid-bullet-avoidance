@@ -1,0 +1,181 @@
+schema_version: 1
+mapping_id: cmu_to_biomechanics_v1
+source_skeleton: CMU_BVH
+target_model: biomechanics_v16
+
+coordinate_system:
+  bvh_up_axis: Y
+  bvh_forward_axis: Z
+  mujoco_up_axis: Z
+  mujoco_forward_axis: X
+  bvh_root_joint: Hips
+  root_channels: [Xposition, Yposition, Zposition, Zrotation, Yrotation, Xrotation]
+  quaternion_convention: xyzw
+  notes: "CMU BVH translations are converted from [X lateral, Y up, Z forward] to MuJoCo [X forward, Y left, Z up]."
+
+joint_mappings:
+  - source_joint: LeftHip
+    source_channels: [Xrotation]
+    target_joints:
+      - name: left_hip_x
+        source_axis: Xrotation
+        sign: 1.0
+        scale: 0.55
+        offset: centered_mean
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: RightHip
+    source_channels: [Xrotation]
+    target_joints:
+      - name: right_hip_x
+        source_axis: Xrotation
+        sign: 1.0
+        scale: 0.55
+        offset: centered_mean
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: LeftKnee
+    source_channels: [Xrotation]
+    target_joints:
+      - name: left_knee_z
+        source_axis: Xrotation
+        sign: -1.0
+        scale: 0.75
+        offset: positive_flexion_p05
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: RightKnee
+    source_channels: [Xrotation]
+    target_joints:
+      - name: right_knee_z
+        source_axis: Xrotation
+        sign: -1.0
+        scale: 0.75
+        offset: positive_flexion_p05
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: LeftAnkle
+    source_channels: [Xrotation]
+    target_joints:
+      - name: left_ankle_y
+        source_axis: Xrotation
+        sign: 1.0
+        scale: 0.35
+        offset: centered_mean
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: RightAnkle
+    source_channels: [Xrotation]
+    target_joints:
+      - name: right_ankle_y
+        source_axis: Xrotation
+        sign: 1.0
+        scale: 0.35
+        offset: centered_mean
+        optional: false
+        enabled: true
+        phase1_feature: true
+        status: mapped_with_documented_transform
+        verified: legacy_compatible
+        ignored_reason: null
+  - source_joint: LeftHip
+    source_channels: [Yrotation, Zrotation]
+    target_joints:
+      - name: left_hip_y
+        source_axis: Yrotation
+        sign: 1.0
+        scale: 1.0
+        offset: none
+        optional: true
+        enabled: false
+        phase1_feature: false
+        status: ambiguous
+        verified: unverified
+        ignored_reason: "Hip lateral/twist axes need visual calibration before use."
+      - name: left_hip_z
+        source_axis: Zrotation
+        sign: 1.0
+        scale: 1.0
+        offset: none
+        optional: true
+        enabled: false
+        phase1_feature: false
+        status: ambiguous
+        verified: unverified
+        ignored_reason: "Hip lateral/twist axes need visual calibration before use."
+  - source_joint: RightHip
+    source_channels: [Yrotation, Zrotation]
+    target_joints:
+      - name: right_hip_y
+        source_axis: Yrotation
+        sign: 1.0
+        scale: 1.0
+        offset: none
+        optional: true
+        enabled: false
+        phase1_feature: false
+        status: ambiguous
+        verified: unverified
+        ignored_reason: "Hip lateral/twist axes need visual calibration before use."
+      - name: right_hip_z
+        source_axis: Zrotation
+        sign: 1.0
+        scale: 1.0
+        offset: none
+        optional: true
+        enabled: false
+        phase1_feature: false
+        status: ambiguous
+        verified: unverified
+        ignored_reason: "Hip lateral/twist axes need visual calibration before use."
+  - source_joint: lowerback
+    source_channels: [Zrotation, Yrotation, Xrotation]
+    target_joints:
+      - name: abdomen_x
+        source_axis: Xrotation
+        sign: 1.0
+        scale: 1.0
+        offset: none
+        optional: true
+        enabled: false
+        phase1_feature: false
+        status: ambiguous
+        verified: unverified
+        ignored_reason: "Torso/pelvis correspondence needs calibration before direct target use."
+
+ignored_joints:
+  - source_joint: LeftShoulder
+    status: ignored_for_phase1
+    reason: "Upper body is not actuated by Phase 1 policy action space."
+  - source_joint: RightShoulder
+    status: ignored_for_phase1
+    reason: "Upper body is not actuated by Phase 1 policy action space."
+  - source_joint: LeftElbow
+    status: ignored_for_phase1
+    reason: "Upper body is not actuated by Phase 1 policy action space."
+  - source_joint: RightElbow
+    status: ignored_for_phase1
+    reason: "Upper body is not actuated by Phase 1 policy action space."
+  - source_joint: Head
+    status: ignored_for_phase1
+    reason: "Head joints are passive and excluded from Phase 1 AMP features."

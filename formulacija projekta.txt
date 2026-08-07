@@ -1,0 +1,2145 @@
+okej chat imam sta konkretno hocu da uradim znaci ovo je repo, treba da mi das pitanja na koja treba da odgovorim da bi mi naporavio instrukcije za codex da napravimo izmene
+
+
+AleksaM07/mujoco-bipedal-joystick-walker
+
+promena glavne ideje, da glavni cilj bude izbegavanje metkova
+
+1. hocu efikasnost algoritamsku iz ovog 2021 - Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning rada i svidja mi se njihov pojam kurikuluma, i ja hocu to da primenim, itekako hocu, razmisljao sam kako:...
+
+2. ovo su sve ideje nisu jos maks formulisane zato hocu da mi psotavis koliko god pitanaj je potrebno da znamo na cemui smo 
+
+3. ja hocu da on sad dopbije cilj, da bude stavljen u random positon, da ide do cilja prirodnim hodom koji je malo brzi od 2 jer to je presporo i da kroz kurtikulum ide i bude u fazonu slow faster, non moving obsticales, (low high, tree like itd ali kao boxes nista) i onda fora lopte brzine te i te , pa onda brze lopte pa onda metkovi, e sad psoto on nema vremena da izbegne to na breme mora da se promeni speed kojim moze on da se poemra, i hteo sam kroz kurikulum da se nadje min(speed of bofY) max speed of bullet fazon optimizacija gde i dalje uspeva da izbegne, i rtakodje nzm da l onda treba da ubacim ruke mozda ne treba ali da onda one ne uticu na koliiziju, ne znam
+
+4. reward za mimic mora da bude glavni, i cel otelo treba  da bnude ukljuceno i klimovi mroaj uda budu procesirani kao u kodu mojih referenci znaci da ja ne moram sam da seckam klipove, ali ja cu naravno izabrati klipove, ali ne znam koliko da izabeerem, tu mi treba poimoc
+
+5. zakacio sam ti predloge iz cxitata i predloge pprvoih promena i kao buggove koje sam kao nasao
+"Stabilizacija XML modela (Potrebno je proveriti fizički model i collision konfiguraciju)
+Ponovno definisanje Rewarda i odvajanje rewarda po kurikulumu
+Promena refrence motiona ili prelazak na fazno sinhronizovan reference-motion sistem [DeepLoco] - mozda
+Postepeno učenje veština / Curriculum Learning
+Stajanje → hod napred → joystick komande → robustnost.
+Bolji critic
+Ispraviti trening: odvojiti linearno i ugaono praćenje, pokretati epizode iz različitih faza hoda, menjati komande tokom epizode i povećati PPO vremenski horizont."
+
+6. sta jos sta jos, optimizacija mora da bude ovde jedan od ciljeva, vidi ovaj csv koji sam ti poslao on sadrzi sta su drugi radili, to mi je isto bitno, cisto da budem na tome da ne lupam gluposti, takodje vrv hocu za svaku vrednost sad referencu iz radova tj za hardodovane ili za formule, reference u kodu brate
+
+Worked for 36s
+
+Pre nego što pišem Codex instrukcije, moramo zaključati sledeće. Tvoja trenutna analiza ispravno prepoznaje da postojeći PPO istovremeno rešava balans, komande, gait, kontakte, reference i perturbacije, dok reward postaje „gradient soup“. Takođe već imaš dobru odluku da glavni task postane odlazak do relativnog cilja, dok joystick može ostati alternativni generator cilja ili evaluacioni interfejs.
+
+Važna korekcija tvoje trenutne ideje:
+
+Curriculum projectile speed jeste dobra ideja.
+„Pronaći maksimalnu brzinu projektila koju izbegava“ treba prvenstveno da bude evaluaciona granica sposobnosti, ne parametar koji agent direktno optimizuje.
+Ne treba proizvoljno ubrzavati telo ili aktuatore samo da bi robot izbegavao sve brže objekte. Time bi promenio fizički problem i verovatno uništio prirodnost.
+Treba pronaći granicu uspeha za fiksiran fizički model: brzina projektila, udaljenost, smer, veličina i vreme do potencijalnog kontakta.
+Efikasnost iz Learning to Walk in Minutes znači prvenstveno masivnu paralelizaciju, optimizovan rollout/training pipeline i curriculum, a ne da prekopiraš njihove brojke sa ANYmal-a. Rad koristi hiljade paralelnih robota i game-inspired curriculum; njihove brzine treninga nisu automatski dostižne u tvom MuJoCo/MJX humanoidnom sistemu.
+A. Glavna tvrdnja rada
+
+1. Koja je tačno jedna rečenica koja opisuje konačni zadatak?
+
+Izaberi ili prepravi:
+
+A: Humanoid treba prirodnim hodom da stigne do nasumično zadatog cilja i izbegne dinamičke projektile.
+B: Humanoid treba prirodnim hodom da prati kontinuirane komande i izbegne dinamičke projektile.
+C: Obe varijante moraju biti ravnopravno podržane.
+Moj predlog: A kao training task, joystick kao sekundarni deployment/evaluation interfejs.
+
+2. Šta je glavno istraživačko pitanje?
+
+A: Da li curriculum po brzini i složenosti projektila omogućava efikasnije učenje izbegavanja?
+B: Da li AMP prirodan hod može biti očuvan tokom ekstremnih evasive reakcija?
+C: Koja je maksimalna težina dinamičke pretnje koju policy može uspešno da izbegne?
+D: Da li residual evasion policy bolje čuva prirodan hod od monolitne policy?
+Moj predlog: D kao metodološko pitanje, a C kao evaluaciono pitanje.
+
+3. Koliko ambiciozan metod želiš?
+
+Minimalno: jedna monolitna goal-conditioned AMP policy.
+Srednje: prirodna locomotion policy, zatim evasion fine-tuning.
+Paper-oriented: locomotion policy + zaseban residual evasion modul + poređenje sa monolitnom policy.
+
+4. Da li prihvataš da „prirodan hod“ bude obavezni rezultat, a izbegavanje eksperimentalni rezultat koji možda ne dostigne završni nivo?
+
+5. Da li projekat ostaje potpuno simulation-only, uključujući sav perception input?
+
+6. Da li ćeš u tekstu koristiti neutralan izraz high-speed projectiles, a „bullet dodging“ samo kao naziv/demonstraciju?
+
+B. Definicija uspešne epizode
+
+7. Šta tačno znači stići do cilja?
+
+Navedi:
+
+radijus ciljne zone;
+da li robot samo ulazi u zonu;
+ili mora da ostane u njoj određeno vreme;
+da li mora da se zaustavi;
+da li mora da bude okrenut ka određenom smeru.
+
+8. Koliko daleko se cilj generiše?
+
+Potrebni su početni i konačni opseg, na primer:
+
+početni curriculum: kratka udaljenost;
+završni curriculum: puna arena.
+
+Ne trebaju još brojevi ako želiš da Codex prvo izmeri razmere XML modela.
+
+9. Da li cilj može biti:
+
+samo ispred robota;
+bilo gde u krugu;
+i iza robota;
+na različitim stranama prepreka?
+
+10. Kada robot stigne do cilja:
+
+epizoda se završava uspehom;
+generiše se novi cilj bez resetovanja;
+ili se meri koliko ciljeva može povezano da dostigne?
+
+11. Koji događaji su pravi terminated, a koji samo truncated?
+
+Predlog:
+
+pad, nedozvoljen body contact, izlazak iz arene i pogodak: terminated;
+istek vremena: truncated, uz bootstrap critic vrednosti.
+
+Ova razlika je već ispravno istaknuta u priloženim beleškama.
+
+12. Da li pogodak uvek završava epizodu?
+
+A: svaki kontakt;
+B: samo kontakt iznad određenog impulsa;
+C: mali objekti mogu dodirnuti šake/ruke;
+Moj predlog za početak: svaki validan projectile–body kontakt završava epizodu.
+
+13. Da li collision mora biti potpuno binaran ili želiš različitu težinu po delu tela?
+
+Na primer, jednako tretirati stopalo i glavu ili ne.
+
+14. Da li pad nakon uspešnog izbegavanja, ali pre oporavka, znači neuspešno izbegavanje?
+
+Moj predlog: da. Uspeh zahteva i izbegavanje i stabilizaciju u definisanom vremenskom prozoru.
+
+C. Prirodni hod i motion podaci
+
+15. Da li si definitivno odlučio da koristiš AMP/MimicKit princip, a ne postojeći direktni BVH tracking reward?
+
+Ovo je najvažnija odluka.
+
+16. Da li hoćeš:
+
+punu nezavisnu AMP implementaciju u postojećem JAX/MJX pipelineu;
+adaptaciju ideje iz MimicKita bez kopiranja frameworka;
+ili prvo phase-synchronized imitation kao sigurniji baseline, pa AMP?
+
+17. Koji motion format želiš kao standardni ulaz?
+
+BVH;
+FBX;
+AMASS/SMPL;
+MimicKit format;
+više podržanih formata kroz preprocessing adaptere.
+
+18. Koji motion clipovi trenutno stvarno postoje kod tebe i imaju li ruke, torso i glavu?
+
+Treba navesti:
+
+naziv fajla;
+frame rate;
+trajanje;
+da li je loop;
+koje zglobove sadrži;
+izvor i licencu;
+da li je već retargetovan.
+
+19. Koliko različitih stilova želiš u prvoj verziji?
+
+Moj predlog za održiv početak:
+
+normalan hod;
+brži hod;
+sporiji hod ili stand transition;
+eventualno lateralni korak.
+
+Ne bih odmah ubacivao desetine klipova.
+
+20. Da li „malo brži od 2“ znači ciljna brzina preko 2 m/s?
+
+Ako da, to više može ličiti na vrlo brz hod ili prelaz ka trčanju, zavisno od modela i reference. Treba odlučiti:
+
+samo hod;
+fast walk dozvoljen;
+trčanje dozvoljeno;
+gait se bira automatski.
+
+21. Mora li robot na celom opsegu brzina izgledati prirodno ili je dovoljan jedan glavni nominalni hod?
+
+22. Da li ćeš obezbediti motion clipove za sve trenirane brzine ili očekuješ da AMP generalizuje između nekoliko clipova?
+
+23. Kada kažeš da klipovi treba automatski da se procesiraju, šta očekuješ da pipeline radi?
+
+Označi sve:
+
+učitavanje proizvoljnog clipa;
+automatsko mapiranje naziva zglobova;
+retargeting na tvoj skeleton;
+scaling prema visini modela;
+root alignment;
+uklanjanje globalne translacije;
+automatsko prepoznavanje foot contacta;
+automatsko pronalaženje loop granica;
+resampling na control frequency;
+automatsko sečenje dugog clipa na prozore;
+validacija penetracija i joint limita;
+čuvanje obrađenog dataseta;
+izveštaj o neuspešnim clipovima.
+
+24. Da li prihvataš da potpuno automatski retargeting nije pouzdano rešiv za proizvoljne skeleton-e i da mapping možda mora postojati u konfiguracionom fajlu?
+
+25. Da li AMP discriminator treba da vidi:
+
+celo telo;
+donji deo tela;
+celo telo osim ruku;
+različite feature grupe sa posebnim težinama?
+
+Pošto profesor zahteva prirodan hod, moj predlog je celo telo, ali uz mogućnost maskiranja pojedinih zglobova kroz konfiguraciju.
+
+26. Da li želiš da ruke budu aktuatori koje policy kontroliše?
+
+Trenutno imaš 18 akcija. Potrebno je izabrati:
+
+ostaju neaktuirane/fiksirane;
+dobijaju PD reference iz motion priora;
+proširuje se action space da policy kontroliše ruke;
+poseban upper-body residual kontroliše ruke samo tokom izbegavanja.
+
+27. Šta znači da ruke „ne utiču na koliziju“?
+
+lopte prolaze kroz ruke;
+kontakt sa rukom se registruje, ali ne završava epizodu;
+kontakt sa rukom je uspešan blok;
+ruke jesu validan pogodak kao svaki drugi deo tela.
+
+Za whole-body avoidance naučno je najčistije da ruke budu validan body contact. Ako ih isključiš, robot može naučiti da njima „štiti“ telo bez posledice.
+
+28. Da li želiš prirodno zamahivanje ruku tokom hoda?
+
+Ako da, mora postojati motion informacija ili struktura koja to uči. Nije dovoljno samo dodati ruke u XML.
+
+29. Koliko mora da bude jak mimic objective?
+
+Nemoj odgovoriti samo „glavni“. Izaberi semantiku:
+
+A: mimic je najveća numerička reward komponenta;
+B: mimic i task su normalizovani pa imaju kontrolisan odnos;
+C: leksikografski: bezbednost, zatim prirodnost, zatim napredovanje;
+D: adaptive weight koji slabi samo tokom neposredne pretnje.
+
+Moj predlog: ne hardkodovati 100 × mimic. Uvesti normalizovane komponente i konfigurabilan raspored težina po curriculum fazi.
+
+30. Mora li motion prior ostati jak tokom samog dodge pokreta?
+
+uvek;
+slabi kada raste procenjena opasnost;
+poseban motion dataset sadrži dodge pokrete;
+locomotion prior kontroliše donji deo tela, a upper-body reakcija ima više slobode.
+D. Statičke prepreke
+
+31. Zašto su statičke prepreke deo curriculuma?
+
+da uče navigaciju;
+da uče whole-body saginjanje;
+da pripreme collision avoidance;
+samo da povećaju raznovrsnost pre projektila.
+
+32. Da li agent dobija globalni path planner ili samo relativni cilj i lokalne prepreke?
+
+Bez planera može da se zaglavi iza prepreke iako locomotion radi dobro.
+
+33. Koji oblici ulaze u prvu verziju?
+
+Predlažem da precizno izabereš najviše tri:
+
+niske kutije koje se prekoračuju;
+visoke kutije koje se obilaze;
+horizontalna greda ispod koje se saginje;
+vertikalni stubovi;
+uski prolazi.
+
+„Tree-like“ mora biti definisano geometrijski, ne vizuelno.
+
+34. Da li prepreke mogu da se preskaču ili robot mora samo da ih obiđe/sagne se?
+
+35. Da li contact sa statičkom preprekom odmah završava epizodu?
+
+36. Da li teren ostaje potpuno ravan?
+
+Moj predlog: da. Nemoj u isti rad dodavati i rough terrain osim eventualno kao kasniji generalization test.
+
+37. Kako actor opaža statičke prepreke?
+
+ground-truth relative boxes;
+lidar/rays;
+local occupancy grid;
+depth map;
+samo najbliža prepreka.
+
+Simulation-only ne znači da input treba da bude globalna savršena mapa.
+
+E. Projektili
+
+38. Da li su svi projektili sfere?
+
+Za početak bih koristio sfere različitog poluprečnika, bez realističnog oružja ili balistike.
+
+39. Kako nastaju projektili?
+
+launcher nasumično raspoređen oko arene;
+unapred definisane tačke;
+objekat se stvara sa početnim položajem i brzinom;
+više launchera istovremeno.
+
+40. Da li putanja uključuje gravitaciju?
+
+linearna konstantna brzina;
+parabolična putanja;
+obe varijante kroz curriculum.
+
+41. Da li se projektil odbija od tla/prepreka ili nestaje nakon prvog kontakta?
+
+42. Koliko projektila može istovremeno postojati?
+
+prvo jedan;
+zatim sekvencijalni;
+zatim dva ili više simultanih.
+
+Navedi željeni maksimum.
+
+43. Da li projektil uvek cilja trenutno telo robota ili predviđenu buduću poziciju?
+
+Ovo dramatično menja težinu zadatka.
+
+44. Da li neki projektili treba namerno da promašuju?
+
+To je važno da robot ne nauči da panično reaguje na svaki vidljivi objekat.
+
+45. Koliki deo projektila treba da bude realna pretnja kolizijom?
+
+46. Da li projektil može doći:
+
+samo spreda;
+spreda i bočno;
+iz svih pravaca;
+i otpozadi?
+
+47. Koje zone tela se ciljaju tokom curriculuma?
+
+torso;
+glava;
+noge;
+slučajan body link;
+kombinacija.
+
+48. Da li želiš reaktivno ili anticipatorno izbegavanje?
+
+Reaktivno: policy vidi projektil tek nakon lansiranja.
+Anticipatorno: vidi i položaj/smer launchera pre lansiranja.
+Oba: zasebni eksperimenti.
+
+49. Koje informacije actor dobija o projektilu?
+
+Izaberi:
+
+relativna pozicija;
+relativna brzina;
+poluprečnik;
+procenjeni time-to-contact;
+predviđena tačka najbližeg prolaza;
+launcher orientation;
+raw depth/ray input.
+
+Za prvi sistem predlažem ground-truth relativnu poziciju, brzinu i veličinu; perception može ostati budući rad.
+
+50. Kako predstavljamo promenljiv broj projektila?
+
+fiksan broj slotova + maska;
+samo k najopasnijih;
+shared encoder + pooling;
+attention/set encoder.
+
+51. Kako se bira „najopasniji“ projektil?
+
+najmanji time-to-contact;
+najmanja predviđena udaljenost od bilo kog body linka;
+kombinacija.
+
+52. Da li projektil koji ide od robota treba ignorisati u actor inputu ili ostati vidljiv?
+
+53. Koji speed curriculum želiš konceptualno?
+
+Na primer:
+
+spori veliki objekti;
+brži veliki objekti;
+manji objekti;
+kraći time-to-contact;
+nasumični smerovi;
+sekvencijalni projektili;
+simultani projektili;
+neviđene kombinacije.
+
+Potvrdi redosled ili ga promeni.
+
+54. Da li brzina raste apsolutno ili na osnovu vremena do potencijalnog kontakta?
+
+Za istraživanje je time-to-contact često bolja mera težine od same brzine, jer ista brzina sa različite udaljenosti predstavlja potpuno drugačiji problem.
+
+55. Da li želiš automatski adversarial projectile generator?
+
+To bi značilo da generator bira putanje koje su trenutno blizu granice sposobnosti politike. Ovo ima paper potencijal, ali povećava rizik i scope.
+
+56. Da li želiš samo jedan globalni curriculum nivo ili svaki paralelni environment ima svoj nivo?
+
+Rudinov game-inspired curriculum koristi paralelnu populaciju i napredovanje kroz težinu; to nije isto što i ručno menjanje checkpointa.
+
+F. Curriculum
+
+57. Da li curriculum treba da bude:
+
+checkpoint-based, ručno fazno treniranje;
+automatski unutar jednog runa;
+kombinovan: veliki stageovi kroz checkpoint, podnivoi automatski.
+
+Moj predlog: kombinovan.
+
+58. Koji je minimalni redosled stageova?
+
+Predlog za diskusiju:
+
+standing + AMP;
+straight walking + AMP;
+variable-speed goal-conditioned walking;
+turning ka cilju;
+statičke visoke prepreke;
+niske/overhead prepreke;
+spori projektili iz stajanja;
+spori projektili tokom hoda;
+brži i manji projektili;
+više/neviđeni projektili.
+
+59. Da li stajanje stvarno treba da bude poseban learned skill ili samo deo motion dataseta i zero-speed komandi?
+
+60. Kada stage napreduje?
+
+Mora postojati konkretan kriterijum:
+
+success rate iznad praga;
+prosečan progress;
+collision-free rate;
+AMP score;
+kombinacija nekoliko metrika.
+
+61. Koliko uzastopnih evaluacionih prozora mora zadovoljiti prag?
+
+Ovo sprečava napredovanje zbog slučajnog dobrog batcha.
+
+62. Da li curriculum može da se vrati na lakši nivo kada performance opadne?
+
+63. Da li se pri prelasku nivoa povećava samo jedna dimenzija težine ili više odjednom?
+
+Bolje je menjati jednu glavnu dimenziju da znaš šta je izazvalo problem.
+
+64. Da li svaka faza menja reward težine ili samo distribuciju okruženja?
+
+65. Da li se AMP/mimic težina menja kroz curriculum?
+
+66. Da li se command/target speed povećava kroz curriculum?
+
+67. Da li se action scale, PD gains ili actuator limits ikada menjaju?
+
+Moj predlog: ne menjati fizičke limite između curriculum nivoa, osim ako je to eksplicitna ablation studija.
+
+68. Da li se veličina modela ili control frequency menja?
+
+Moj predlog: ne.
+
+69. Da li curriculum stanje mora da se čuva u checkpointu i nastavlja identično nakon restarta?
+
+Treba: da.
+
+70. Da li želiš curriculum dashboard/log:
+
+nivo svakog enva;
+stopa napredovanja;
+raspodela nivoa;
+uspeh po nivou;
+regresije na prethodne nivoe?
+G. Reward, constraint i prioritizacija
+
+71. Da li želiš da bezbednost bude reward ili constraint-like cilj?
+
+Opcije:
+
+veliki collision penalty + termination;
+predicted-clearance reward;
+CBF-like safety guidance;
+constrained PPO/Lagrangian;
+curriculum bez dense avoidance rewarda.
+
+PAC-MAN koristi kombinaciju CBF guidance-a i AMP-a, pa običan zbir rewarda nije jedina relevantna referenca.
+
+72. Da li u prvoj verziji želiš CBF?
+
+da, od početka;
+ne, samo kao kasniji baseline;
+ne uopšte.
+
+Moj predlog: ne u prvom milestoneu. Prvo dokazati da RL task radi.
+
+73. Da li će reward imati odvojene grupe:
+
+style;
+goal;
+safety;
+stability;
+regularization;
+
+sa zasebnim logovanjem i normalizacijom?
+
+Moj odgovor bi bio obavezno da.
+
+74. Kako rešavamo konflikt ciljeva?
+
+običan weighted sum;
+phase-dependent weights;
+adaptive threat-dependent weights;
+constrained optimization;
+zasebne politike/moduli.
+
+75. Da li goal progress meriš po Euklidskoj udaljenosti ili duž planirane putanje oko prepreka?
+
+Euklidski reward može kazniti ispravno obilaženje prepreke.
+
+76. Da li postoji time penalty?
+
+Ako je prejak, robot će praviti ružne sprintove. Ako ga nema, može predugo čekati.
+
+77. Da li success bonus postoji samo jednom ili se novi cilj generiše?
+
+78. Da li želiš penalty za veličinu evasion residuala, ako uvedemo residualnu arhitekturu?
+
+79. Da li želiš penalty za nepotrebnu reakciju na projektil koji bi svakako promašio?
+
+Ovo može biti izvedeno kao odstupanje od nominalne locomotion policy kada nema stvarne pretnje.
+
+80. Da li AMP score sme direktno da bude evaluaciona metrika?
+
+Treba imati i nezavisne metrike, jer discriminator score sam po sebi nije dovoljan dokaz prirodnosti.
+
+H. Arhitektura politike
+
+81. Da li zadržavamo jednu policy ili uvodimo dve?
+
+monolithic locomotion + avoidance;
+frozen locomotion + evasion residual;
+locomotion policy pa zajednički fine-tuning;
+mixture-of-experts.
+
+82. Ako residual: gde se dodaje?
+
+na finalne joint-position akcije;
+u skriveni latent;
+na goal/velocity komandu;
+zaseban upper-body residual.
+
+83. Da li postojeći actor kod može lako da se razdvoji na encoder i action head ili Codex treba da ga refaktoriše?
+
+84. Da li želiš da locomotion checkpoint bude immutable baseline?
+
+85. Da li evasion trening sme da menja AMP discriminator?
+
+86. Da li evasion policy vidi nominalnu locomotion akciju kao input?
+
+87. Da li actor koristi istoriju?
+
+frame stacking;
+MLP bez istorije;
+GRU/LSTM;
+temporal projectile encoder.
+
+Za procenu putanje može biti dovoljna trenutna pozicija + brzina, ali history je koristan ako kasnije ukloniš privileged velocity.
+
+88. Šta critic dodatno vidi?
+
+Predlog privileged critic inputa:
+
+globalne pozicije i brzine svih projektila;
+najbližu tačku između putanje i body linkova;
+true time-to-contact;
+target i obstacle geometry;
+curriculum level;
+termination reason;
+možda AMP/reference features.
+
+89. Da li curriculum parametri smeju u critic input?
+
+90. Da li actor dobija curriculum level?
+
+Moj predlog: ne direktno, osim ako predstavlja fizički opažljivu informaciju.
+
+91. Da li zadržavamo 18 position-offset akcija i postojeći PD interfejs?
+
+92. Ako dodajemo ruke, koliko novih aktuatora?
+
+Potrebno je dobiti tačan spisak iz XML-a.
+
+93. Da li joint targets ostaju offset od neutralne poze ili postaju residual na AMP/locomotion target?
+
+94. Da li zadržavamo action smoothing α=0.5 ili želimo konfigurabilan smoothing po joint grupi?
+
+Brze reakcije mogu zahtevati manje smoothinga u torso/arms nego u nogama.
+
+95. Da li control rate ostaje 50 Hz i physics 200 Hz?
+
+Ne bih menjao bez merenja.
+
+I. XML i fizički model
+
+96. Koji XML je zvanični model za master?
+
+Repo je ranije imao više modelskih varijanti. Mora postojati jedan canonical XML.
+
+97. Da li prihvataš izmene XML-a ako audit pokaže problem?
+
+masa i inercija;
+joint limits;
+actuator gears;
+kp/kd;
+collision geom;
+foot geometry;
+damping/friction;
+frozen DoF.
+
+98. Da li Codex treba prvo da napravi automatski XML audit bez menjanja modela?
+
+Moj predlog: da.
+
+99. Koji body linkovi smeju da dodiruju pod?
+
+100. Koji body linkovi ulaze u projectile collision?
+
+101. Da li geometrija za vizuelni model i collision geometrija treba da budu odvojene?
+
+102. Da li projektil treba da registruje samo prvi kontakt ili sve kontakte u jednom physics koraku?
+
+103. Da li pogođeni deo tela treba da se loguje?
+
+Obavezno za evaluaciju.
+
+J. Algoritamska i računarska efikasnost
+
+104. Šta podrazumevaš pod „optimizacija mora biti cilj“?
+
+Izaberi sve relevantno:
+
+više environment steps/s;
+manje wall-clock vremena do prve uspešne policy;
+manje ukupnih sampleova;
+manje GPU memorije;
+stabilnije učenje kroz seedove;
+automatski curriculum;
+brži environment reset;
+efikasnije projectile collision računanje;
+kompilacija bez čestih JAX recompilationa.
+
+105. Koji hardver ćeš stvarno koristiti za finalne treninge?
+
+Navedi GPU, VRAM, RAM i CPU.
+
+106. Koliki je trenutno izmeren throughput:
+
+bez domain randomization;
+sa domain randomization;
+sa BVH/reference;
+broj paralelnih envova;
+compile time;
+memory usage?
+
+107. Koji je cilj efikasnosti koji želiš da tvrdiš?
+
+relativno ubrzanje u odnosu na trenutni repo;
+apsolutno vreme do milestonea;
+scaling kriva prema broju envova;
+sample-efficiency curriculuma.
+
+108. Da li pristaješ da „Learning to Walk in Minutes“ bude metodološka referenca, a ne cilj da ponoviš njihove minute?
+
+109. Da li treba napraviti benchmark skriptu koja automatski testira broj envova i nalazi najbolji throughput pre treninga?
+
+110. Da li treba ukloniti ili prepraviti postojeći PerEpisodeDomainRandomizationVmapWrapper pre glavnog rada?
+
+Tvoje beleške opravdano sumnjaju da je taj deo preskup i da utiče na training regime.
+
+111. Da li domain randomization uopšte treba, pošto ne radiš sim-to-real?
+
+Moj predlog: samo mala fizička randomizacija kao robustnost/regularizacija, i tek pri kraju.
+
+112. Da li želiš profilisanje po funkcijama/JAX traceovima kao zvaničan milestone?
+
+113. Da li svaki eksperiment mora zapisivati:
+
+steps/s;
+environment transitions;
+update count;
+wall-clock;
+compilation time;
+peak memory;
+hardware;
+seed;
+git commit;
+config hash?
+
+Moj predlog: da.
+
+K. PPO i reset infrastruktura
+
+114. Da li prvo menjamo postojeći PPO ili pokušavamo migraciju na RSL-RL/Isaac stil?
+
+Pošto je projekat MJX/JAX, migracija frameworka verovatno bi bila prevelik rizik. Možemo preneti principe bez migracije.
+
+115. Da li Codex prvo mora da proveri podržava li trenutni PPO zaseban terminated i truncated bootstrap?
+
+116. Da li ostaje unroll_length=20, discounting=0.97 i postojeći episode length ili želiš da ih odredimo eksperimentalno?
+
+Tvoja beleška navodi upravo te postojeće vrednosti i sumnju da nisu dobro usklađene sa dugim kontakt taskom.
+
+117. Da li želiš veći PPO horizon kao obaveznu promenu ili benchmark između više vrednosti?
+
+Bolje je benchmark, ne slepa zamena.
+
+118. Koliko seedova možeš računarski da priuštiš po glavnoj konfiguraciji?
+
+Minimum za paper-oriented poređenje: 3; poželjno 5.
+
+119. Da li checkpoint mora sadržati optimizer, normalization statistike, curriculum state, replay/discriminator buffer i RNG state?
+
+120. Da li evaluacija mora biti potpuno deterministična za dati seed/scenario manifest?
+
+L. Evaluacija
+
+121. Koja je minimalna stopa dolaska do cilja bez projektila koju prihvataš?
+
+122. Koji je minimalni survival/collision-free rate sa projektilima?
+
+123. Koliko dugo robot mora hodati da bi se hod smatrao stabilnim?
+
+124. Kako ćemo ocenjivati prirodnost?
+
+Izaberi najmanje tri nezavisne mere:
+
+AMP score;
+gait period stabilnost;
+left/right simetrija;
+foot slip;
+action rate/jerk;
+mechanical power;
+joint-limit violations;
+odstupanje od motion dataset distribucije;
+slepa ljudska video procena.
+
+125. Da li se prirodnost meri:
+
+bez pretnje;
+tokom reakcije;
+tokom recoveryja;
+odvojeno u sva tri prozora?
+
+Moj predlog: odvojeno.
+
+126. Kako definišemo recovery time?
+
+Na primer, vreme do ponovnog dostizanja normalnog command/goal i style kvaliteta nakon prolaska projektila.
+
+127. Kako merimo granicu sposobnosti?
+
+Predlog: success-rate mapa preko:
+
+projectile speed;
+launch distance;
+projectile radius;
+target body region;
+approach angle;
+broj simultanih pretnji.
+
+128. Koji prag uspeha određuje „maksimalnu brzinu koju izbegava“?
+
+Na primer, najveća brzina pri kojoj success rate ostaje iznad unapred zadatog praga na dovoljnim broju scenarija.
+
+129. Da li test brzine mora biti bisection/search procedura umesto ručno izabranih brzina?
+
+Ovo direktno odgovara tvojoj ideji min(body capability) / max projectile speed, ali metodološki čistije.
+
+130. Da li će se ista granica meriti za:
+
+stajanje;
+hod ka cilju;
+bočno kretanje;
+različite faze gait ciklusa?
+
+131. Koji baselineovi su realno izvodljivi?
+
+Moj predlog:
+
+trenutna/obnovljena locomotion policy bez projectile inputa;
+monolithic AMP + goal + projectile policy;
+pretrained locomotion + action residual;
+opciono latent residual;
+bez curriculuma naspram sa curriculumom.
+
+132. Da li je glavna ablation studija curriculum ili residual arhitektura?
+
+Ne može sve biti jednako centralno.
+
+133. Da li želiš generalization test na neviđenim:
+
+brzinama;
+veličinama;
+smerovima;
+broju projektila;
+oblicima prepreka;
+target udaljenostima?
+
+134. Koliko epizoda po evaluacionoj tački možeš da priuštiš?
+
+135. Da li evaluacioni scenario set treba unapred generisati i verzionisati kao JSON/CSV manifest?
+
+Moj predlog: da.
+
+M. Reference u kodu
+
+136. Da li želiš reference samo za hardkodovane naučne vrednosti ili za svaku važnu odluku?
+
+Predlog kategorija:
+
+PAPER-DERIVED;
+CODE-DERIVED;
+EXPERIMENTAL-CHOICE;
+MODEL-SPECIFIC;
+ARBITRARY-DEFAULT.
+
+137. Kako želiš da reference izgledaju?
+
+Na primer:
+
+# PAPER-DERIVED:
+# Rudin et al., CoRL 2021, Sec. 3.2, Eq. 4.
+# Used as the initial curriculum concept; value adapted for this model.
+
+138. Da li svaka konfiguraciona vrednost treba da ima:
+
+izvor;
+originalnu vrednost;
+našu vrednost;
+razlog odstupanja;
+datum/provereni commit repoa?
+
+139. Da li želiš centralni REFERENCES.md koji mapira:
+
+config ključ;
+vrednost;
+formula;
+paper;
+sekcija/jednačina;
+repo fajl i linije;
+objašnjenje adaptacije?
+
+140. Da li želiš da se reference nalaze i u kodu i u centralnom dokumentu ili samo u dokumentu?
+
+Moj predlog: kratka oznaka u kodu, puna evidencija u dokumentu.
+
+141. Da li prihvataš da mnoge vrednosti neće imati paper referencu jer su specifične za tvoj model?
+
+Takve vrednosti moraju biti jasno označene kao kalibracija/eksperimentalni izbor, a ne da im Codex izmisli izvor.
+
+142. Koji radovi su obavezni izvori?
+
+Trenutna lista verovatno:
+
+DeepLoco;
+Emergence;
+DeepMimic;
+AMP;
+Learning to Walk in Minutes;
+ASE;
+Hiking in the Wild;
+Bullet Time;
+PAC-MAN.
+
+Potvrdi da li dodajemo još nešto.
+
+143. Da li Codex sme da koristi samo radove i repoe koje mu priložiš ili sme da predloži dodatnu literaturu?
+
+144. Da li svaka formula mora biti napisana u LaTeX-u u dokumentaciji i identično imenovana u kodu?
+
+N. Način rada sa repoom
+
+145. Da li hoćeš jednu veliku Codex instrukciju ili više strogo odvojenih milestone instrukcija?
+
+Moj snažan predlog: više milestoneova.
+
+146. Da li Codex prvo sme samo da analizira repo i napiše plan, bez promene koda?
+
+Moj predlog: obavezno.
+
+147. Da li svaka faza mora imati:
+
+cilj;
+dozvoljene fajlove za promenu;
+zabranjene promene;
+testove;
+acceptance criteria;
+benchmark pre/posle;
+rollback plan?
+
+148. Da li postojeće ponašanje mora ostati dostupno kao legacy preset?
+
+Na primer:
+
+legacy_joystick;
+amp_goal_locomotion;
+projectile_curriculum;
+evaluation.
+
+149. Da li želiš backward compatibility za postojeće checkpointove?
+
+150. Da li Codex sme refaktorisati velike fajlove kao biomechanics_env.py ili prvo mora dodavati modularne komponente bez velikog prepisivanja?
+
+151. Da li želiš unit testove za:
+
+projectile trajectory;
+collision masks;
+timeout bootstrap;
+curriculum promotion/demotion;
+target generation;
+reward decomposition;
+motion preprocessing;
+AMP dataset batching;
+checkpoint restoration;
+evaluation frontier search?
+
+152. Da li želiš integration smoke test koji trenira mali broj envova nekoliko updateova i proverava NaN/shape/recompilation probleme?
+
+153. Da li očekuješ da Codex izvršava trening ili samo pripremi kod i kratke smoke testove?
+
+154. Koji operativni sistem i tačna komanda trenutno pokreću uspešan trening?
+
+155. Koji branch treba koristiti i da li Codex sme da pravi nove branch-eve/commitove?
+
+O. Resursi i rok
+
+156. Koliko vremena imaš do predaje mastera?
+
+157. Koliko ukupnih velikih trening runova realno možeš da izvršiš?
+
+158. Koliko dugo jedan run sme maksimalno trajati?
+
+159. Koliko prostora imaš za checkpointove, motion data i evaluacione video-fajlove?
+
+160. Da li profesor očekuje samo funkcionalan demo ili i formalne eksperimente sa više seedova i baselineovima?
+
+161. Da li profesor mora unapred da odobri promenu teme sa difficult terrain na projectile avoidance?
+
+162. Da li želiš prvo napraviti dvostruki plan:
+
+Master-safe scope
+Paper-extension scope
+
+Moj odgovor: obavezno.
+
+Odgovori prvo na ovih 20 ključnih
+
+Ne moraš odmah svih 162. Prvi paket koji otključava arhitekturu je:
+
+1. Glavni task: A/B/C
+2. Glavno istraživačko pitanje: A/B/C/D ili tvoje
+3. Scope: minimalno/srednje/paper-oriented
+4. Simulation-only: da/ne
+5. Goal success definicija:
+6. Novi cilj nakon dolaska ili kraj epizode:
+7. AMP ili phase tracking kao baza:
+8. Koji motion clipovi trenutno postoje:
+9. Da li clipovi imaju celo telo:
+10. Da li dodajemo aktuirane ruke:
+11. Da li kontakt projektila sa rukama znači pogodak:
+12. Monolithic ili locomotion + residual:
+13. Statičke prepreke koje želiš:
+14. Actor projectile input:
+15. Reaktivno ili anticipatorno:
+16. Maksimalan broj simultanih projektila:
+17. Automatski ili checkpoint curriculum:
+18. Glavna ablation: curriculum ili residual:
+19. Hardver i VRAM:
+20. Rok i maksimalno prihvatljivo trajanje jednog runa:
+
+Posle tog paketa mogu da suzim preostala pitanja samo na ono što zaista zavisi od tvojih odgovora.
+
+1. "Moj predlog: A kao training task, joystick kao sekundarni deployment/evaluation interfejs." 2. moze "Moj predlog: D kao metodološko pitanje, a C kao evaluaciono pitanje." 3. Srednje: prirodna locomotion policy, zatim evasion fine-tuning. 4. da 5. da da , perception input je obavezan za izbegavanje, ali necu se baviti kompjutersom vizijom, simultaion only 6. moze 7. mora da ostane u njoj određeno vreme i da se zaustavi i okrene ka odredjenom smertu 8. ne znam moze ovo početni curriculum: kratka udaljenost; završni curriculum: puna arena. 9. ovo: bilo gde u krugu; i iza robota; na različitim stranama prepreka? 10. ova dva: generiše se novi cilj bez resetovanja; ili se meri koliko ciljeva može povezano da dostigne? 11. ovo ima smisla 12. "Moj predlog za početak: svaki validan projectile–body kontakt završava epizodu." ovo moramo da testiramo generalno ,a li da to je ideja 13. ja sam razmisljao da bude kao realno u smislu ako pogodi glavu onda headshot i gotovo, a ako ostatak niej ista tezina, sta ti mislis? 14. slazem se 15. hocuy AMP sti, a mozda hocu samo reweard = mimic ++ task fazon ali ne znam, ovde ne znam profesor je rekao da ne zeli da kopiram odruge radove, ali this seems liek a way to go 16. mozda ovo? adaptaciju ideje iz MimicKita bez kopiranja frameworka; moras da mi kazes sta ti mislis ne zna,m 17. mislim da cu uzimati jedan, ali ne znam koji trenutno, ili bvh video sam dosta npz fajlova, nzm da l je to to, mislim hocu mocap pristup, je l ovo mocap pristup 18. imaj ucel otelo bvh klipvi iz cmu baze, al dobio sam pristup amass tako da mozda uzmem odatle zato ti kazem 19 slazem se 20. mozda automatski ili nek cilj bude 2m/s pa kako izgleda? 21. mora da izgelda prirodno dok hoda to mi je hard requirment od profesora 22. ako postoje, nzm da l posotje mislim da mozda i ne postoje fora da postoje trcanje i hodanje 23. sve, i amp i ase rade nesto gde ne moraju sami da seku klipove nego su napravili da se seckaju sami, hocu to 24. prihvatam i smislicemo workaround za to 25. cel otelo, nzm da l cu uzimati ruke, sta mislis, jer ponda jke to bas bas previse, trajace trening 6 dana, nek bude bez ruku, a ako uspemo da optimizujemo dobro, onda sa rukama, ok? 26. ja sam imao ovu ideju, ali je mozda neprakticna? "poseban upper-body residual kontroliše ruke samo tokom izbegavanja." 27. okej " Za whole-body avoidance naučno je najčistije da ruke budu validan body contact. Ako ih isključiš, robot može naučiti da njima „štiti“ telo bez posledice." valid 28. isto kao ggore 29. slazem se "Moj predlog: ne hardkodovati 100 × mimic. Uvesti normalizovane komponente i konfigurabilan raspored težina po curriculum fazi." 30. neee znam ovo mozda ? "locomotion prior kontroliše donji deo tela, a upper-body reakcija ima više slobode." 31. da pripreme collision avoidance; ako se slazeees 32. global 33. visoke kutije koje se obilaze; horizontalna greda ispod koje se saginje; vertikalni stubovi; 34. mog uda se preskacu ali ko zna koliko je to tesko? 35. ja mislim da da 36. da 37. ja mislim da ne komplikojuemo i da bude savrsena mapa? 38. slazem se ima prrevise pitanja hahahahah ali bas se dosta slazem sa tobom tako da ti verujem da na dosta ovog odgovoris sam, ajde da pokusam, ali ima bas dosta Питање, како настају пројектили? Да ли се чујемо?39. Kako nastaju projektili? NASA bi raspoređen oko arene. Obična se stvara sa početnim položajem i brzine, više lančara istovremeno, to može u nekom kasnijem kurikulumu. 40. Da li putanja uključuje gravitaciju? Može obe varijante. Da li se projektil odbija od tla, prepreke ili нестаје након првог контакта? Нестаје. Koliko projektila može istovremeno? Ne. Kako ti kažeš. Da li projektil uvek cilja trenutno telo robota ili predviđa buduću poziciju? Ne. Ako je mnogo teško, onda ovo drugo nećemo, nego samo trenutno telo. Mislim, treba da gađa u njega sad, kao, ne znam.Vidim, idemo dalje. Da li neki projektil treba namerno da promašuju? Može, slažem se. Koliki deo projektila treba da bude realna pretnja kolizijom? Veći deo. Čak 70 do 80 posto. Da li projektil može doći samo s preda, s preda i pozadi, ili svih pravaca? из svih pravaca. Koje zone tela se ciljaju tokom kurikuluma? Kombinacija. Da li želiš reaktivno ili anticipatorno izbegavanje? Anticipatorno. Koje informacije akter dobija o projektilu? Kako ti kažeš ovde, ne znam. Možemo da probamo sa pozicijom, brzinom, prečnikom i procenjenim time to contact. Tako nešto. Kako predstavljamo promenljiv broj projektila? Ustvari, za ovo prethodno. Šta bi bilo realno sim to real? Da se prepozna. Kako predstavljamo promenljiv broj projektila? Ne znam. 51. Može kombinacija. 52. Ne znam, mnogo dobro pitanje. 53. Sviđa mi se. 54. Slažem se. Da li želiš od toga? 55. Ovo baš ne znam da ti kažem. 56. Ne znam ni šta me pitaš na 56. 57. Ne znam. 58. Ok. 59. Ne znam. 60. Sviđa mi se.Marija supreteški 71. Ako smatraš da ovo može, ako je pokriveno referencom i da bi nam pomoglo, može. I u kodu, sve ovo treba da bude referencirano, u samom kodu, u komentaru. Znači, jasto i referenca da bih ja mogao da je uhvatim. Te ne znam. 73, da. Ne znam. O, Bože, okej. Za ove stvari stvarno ono što ti misliš. 71. O, vidiš ono kao compound policy, a mixture of experts. Možda ovde mora dve kao politike. Šta misliš? 72? Mogute, znamo 73. Preteško pitanje. Da li je active koristiti istoriju? Ne bih hlasto, ali hteo bih i neku vrstu istorije možda, da bih mu što više pomogao da ovo može da reši. Ali kao da i dalje je kao u nekom smislu realno, da može da bude realno. Znači u tom pravcu razmišljaj, preteška. 95, neko ostane. Ali da vidimo da li je 50 Hz dovoljno u trenutku, kao izbegavanja. Možda nije dovoljno. 94 može, sveća mi se. 96 poslednji, 97 prihvatam apsolutno, XML mora da prođe audit. 98 da. 99, 103, nemam pojma. 104 genijalno pitanje. Ajde da vidimo šta je od ovog realno. 105, GPU VRAM. A RAM i CPU neću koristiti, valjda. Nisam nikad, 106 nikad nisam merio. Možemo da krenemo, savjetujem da doda u logu, da bismo mogli da vidimo optimizaciju. Sa sedam relativno ubrzanje. Hoću. Neću ništa drugo. Da, da, da, 108 prihvatam. 109 hoću da. Da, hoću randomization, randomization nije, treba da se zakomentira kompletno, to jest da se stavi sa stranu jer ne želim to, i ne želim u tom pravcu. 111 ne trebam, nemam pojma šta ti je to, može. 113. Okej. 114, da, samo principe ostajemo na MJX i Jacku. To je kao glavno, jebi ga, ne može moj kompjuter da podrži isa. MJX i Jack su mnogo glavni. 115 da. 116 eksperimentalno. Kad bi bilo, bilo bi dobro. 117, kako ti kažeš. Okej. Ne znam. On isto ne znam, 136. Može, 137. Može. Može. Može, 139, može. Može, 141. Može. Može da prihvatam, 142. Da, ti koji si naveo jesu. Može da priloži. 163 može da priloži. 165, više me ostanova. 166 može. 167, što sam značno pričao 155. Imam mesec dana. To je to.sim-to-real domain randomization.
+1. Thu Aug  6 15:45:50 2026
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 610.47                 KMD Version: 610.47        CUDA UMD Version: 13.3     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 2060      WDDM  |   00000000:01:00.0 Off |                  N/A |
+| N/A   83C    P8              8W /   80W |     304MiB /   6144MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1348    C+G   ...Browser\Application\brave.exe      N/A      |
+|    0   N/A  N/A            4124    C+G   ...ffice\root\Office16\EXCEL.EXE      N/A      |
+|    0   N/A  N/A            6204    C+G   C:\Windows\explorer.exe               N/A      |
+|    0   N/A  N/A           11152    C+G   ...Browser\Application\brave.exe      N/A      |
++-----------------------------------------------------------------------------------------+
+
+python train.py 
+  --timesteps 180000000 
+  --num-envs 512 
+  --num-eval-envs 16 
+  --num-evals 35 
+  --batch-size 256 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_ref_bvh_v10_standard_resume3_from_29286400_100m_accurate_ppo_BiomechanicsHumanJoystickStandard_20260625_0018_100m_seed7_rew_758p4744_best_1029p5856_s/checkpoints/000087040000 
+  --run-tag v10_best87040_erfi_dr_180m 
+  --with-erfi 
+  --with-domain-randomization
+Pre toga, uspešan 100m resume bez ERFI/DR:
+python train.py 
+  --timesteps 100000000 
+  --num-envs 512 
+  --num-eval-envs 16 
+  --num-evals 30 
+  --batch-size 256 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_ref_bvh_v10_standard_resume2_from_50135040_50m_accurate_ppo_BiomechanicsHumanJoystickStandard_20260624_1552_50m_seed7_running/checkpoints/000029286400 
+  --run-tag v10_standard_resume3_from_29286400_100m
+Forward BVH resume koji je dao lep visok reward:
+python train.py 
+  --command-profile forward 
+  --timesteps 8000000 
+  --num-envs 1024 
+  --num-eval-envs 16 
+  --num-evals 4 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_forward_ref_bvh_v10_18350_resume_forward_accurate_ppo_BiomechanicsHumanJoystickStandard_20260621_0254_80m_seed7_running/checkpoints/000053739520 
+  --run-tag v10_ref_root_foot_gate
+I njegov prethodni duži forward resume:
+python train.py 
+  --command-profile forward 
+  --timesteps 80000000 
+  --num-envs 1024 
+  --num-eval-envs 16 
+  --num-evals 25 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_forward_ref_bvh_gym_unitree_v10_deb_accurate_ppo_BiomechanicsHumanJoystickStandard_20260620_0950_20m_seed7_rew_97p6851_best_106p0078_s/checkpoints/000018350080 
+  --run-tag v10_18350_resume_forward
+
+3. imam folder neki evo attachovao sam al def treba da se ozbiljno proveri 
+4. ja sam imao 10 nekih i random su se ubacivali
+5 i 6 kako ti kazes
+
+AleksaM07/mujoco-bipedal-joystick-walker
+
+promena glavne ideje, da glavni cilj bude izbegavanje metkova
+
+1. hocu efikasnost algoritamsku iz ovog 2021 - Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning rada i svidja mi se njihov pojam kurikuluma, i ja hocu to da primenim, itekako hocu, razmisljao sam kako:...
+
+2. ovo su sve ideje nisu jos maks formulisane zato hocu da mi psotavis koliko god pitanaj je potrebno da znamo na cemui smo 
+
+3. ja hocu da on sad dopbije cilj, da bude stavljen u random positon, da ide do cilja prirodnim hodom koji je malo brzi od 2 jer to je presporo i da kroz kurtikulum ide i bude u fazonu slow faster, non moving obsticales, (low high, tree like itd ali kao boxes nista) i onda fora lopte brzine te i te , pa onda brze lopte pa onda metkovi, e sad psoto on nema vremena da izbegne to na breme mora da se promeni speed kojim moze on da se poemra, i hteo sam kroz kurikulum da se nadje min(speed of bofY) max speed of bullet fazon optimizacija gde i dalje uspeva da izbegne, i rtakodje nzm da l onda treba da ubacim ruke mozda ne treba ali da onda one ne uticu na koliiziju, ne znam
+
+4. reward za mimic mora da bude glavni, i cel otelo treba  da bnude ukljuceno i klimovi mroaj uda budu procesirani kao u kodu mojih referenci znaci da ja ne moram sam da seckam klipove, ali ja cu naravno izabrati klipove, ali ne znam koliko da izabeerem, tu mi treba poimoc
+
+5. zakacio sam ti predloge iz cxitata i predloge pprvoih promena i kao buggove koje sam kao nasao
+"Stabilizacija XML modela (Potrebno je proveriti fizički model i collision konfiguraciju)
+Ponovno definisanje Rewarda i odvajanje rewarda po kurikulumu
+Promena refrence motiona ili prelazak na fazno sinhronizovan reference-motion sistem [DeepLoco] - mozda
+Postepeno učenje veština / Curriculum Learning
+Stajanje → hod napred → joystick komande → robustnost.
+Bolji critic
+Ispraviti trening: odvojiti linearno i ugaono praćenje, pokretati epizode iz različitih faza hoda, menjati komande tokom epizode i povećati PPO vremenski horizont."
+
+6. sta jos sta jos, optimizacija mora da bude ovde jedan od ciljeva, vidi ovaj csv koji sam ti poslao on sadrzi sta su drugi radili, to mi je isto bitno, cisto da budem na tome da ne lupam gluposti, takodje vrv hocu za svaku vrednost sad referencu iz radova tj za hardodovane ili za formule, reference u kodu brate
+
+Worked for 36s
+
+Pre nego što pišem Codex instrukcije, moramo zaključati sledeće. Tvoja trenutna analiza ispravno prepoznaje da postojeći PPO istovremeno rešava balans, komande, gait, kontakte, reference i perturbacije, dok reward postaje „gradient soup“. Takođe već imaš dobru odluku da glavni task postane odlazak do relativnog cilja, dok joystick može ostati alternativni generator cilja ili evaluacioni interfejs.
+
+Važna korekcija tvoje trenutne ideje:
+
+Curriculum projectile speed jeste dobra ideja.
+„Pronaći maksimalnu brzinu projektila koju izbegava“ treba prvenstveno da bude evaluaciona granica sposobnosti, ne parametar koji agent direktno optimizuje.
+Ne treba proizvoljno ubrzavati telo ili aktuatore samo da bi robot izbegavao sve brže objekte. Time bi promenio fizički problem i verovatno uništio prirodnost.
+Treba pronaći granicu uspeha za fiksiran fizički model: brzina projektila, udaljenost, smer, veličina i vreme do potencijalnog kontakta.
+Efikasnost iz Learning to Walk in Minutes znači prvenstveno masivnu paralelizaciju, optimizovan rollout/training pipeline i curriculum, a ne da prekopiraš njihove brojke sa ANYmal-a. Rad koristi hiljade paralelnih robota i game-inspired curriculum; njihove brzine treninga nisu automatski dostižne u tvom MuJoCo/MJX humanoidnom sistemu.
+A. Glavna tvrdnja rada
+
+1. Koja je tačno jedna rečenica koja opisuje konačni zadatak?
+
+Izaberi ili prepravi:
+
+A: Humanoid treba prirodnim hodom da stigne do nasumično zadatog cilja i izbegne dinamičke projektile.
+B: Humanoid treba prirodnim hodom da prati kontinuirane komande i izbegne dinamičke projektile.
+C: Obe varijante moraju biti ravnopravno podržane.
+Moj predlog: A kao training task, joystick kao sekundarni deployment/evaluation interfejs.
+
+2. Šta je glavno istraživačko pitanje?
+
+A: Da li curriculum po brzini i složenosti projektila omogućava efikasnije učenje izbegavanja?
+B: Da li AMP prirodan hod može biti očuvan tokom ekstremnih evasive reakcija?
+C: Koja je maksimalna težina dinamičke pretnje koju policy može uspešno da izbegne?
+D: Da li residual evasion policy bolje čuva prirodan hod od monolitne policy?
+Moj predlog: D kao metodološko pitanje, a C kao evaluaciono pitanje.
+
+3. Koliko ambiciozan metod želiš?
+
+Minimalno: jedna monolitna goal-conditioned AMP policy.
+Srednje: prirodna locomotion policy, zatim evasion fine-tuning.
+Paper-oriented: locomotion policy + zaseban residual evasion modul + poređenje sa monolitnom policy.
+
+4. Da li prihvataš da „prirodan hod“ bude obavezni rezultat, a izbegavanje eksperimentalni rezultat koji možda ne dostigne završni nivo?
+
+5. Da li projekat ostaje potpuno simulation-only, uključujući sav perception input?
+
+6. Da li ćeš u tekstu koristiti neutralan izraz high-speed projectiles, a „bullet dodging“ samo kao naziv/demonstraciju?
+
+B. Definicija uspešne epizode
+
+7. Šta tačno znači stići do cilja?
+
+Navedi:
+
+radijus ciljne zone;
+da li robot samo ulazi u zonu;
+ili mora da ostane u njoj određeno vreme;
+da li mora da se zaustavi;
+da li mora da bude okrenut ka određenom smeru.
+
+8. Koliko daleko se cilj generiše?
+
+Potrebni su početni i konačni opseg, na primer:
+
+početni curriculum: kratka udaljenost;
+završni curriculum: puna arena.
+
+Ne trebaju još brojevi ako želiš da Codex prvo izmeri razmere XML modela.
+
+9. Da li cilj može biti:
+
+samo ispred robota;
+bilo gde u krugu;
+i iza robota;
+na različitim stranama prepreka?
+
+10. Kada robot stigne do cilja:
+
+epizoda se završava uspehom;
+generiše se novi cilj bez resetovanja;
+ili se meri koliko ciljeva može povezano da dostigne?
+
+11. Koji događaji su pravi terminated, a koji samo truncated?
+
+Predlog:
+
+pad, nedozvoljen body contact, izlazak iz arene i pogodak: terminated;
+istek vremena: truncated, uz bootstrap critic vrednosti.
+
+Ova razlika je već ispravno istaknuta u priloženim beleškama.
+
+12. Da li pogodak uvek završava epizodu?
+
+A: svaki kontakt;
+B: samo kontakt iznad određenog impulsa;
+C: mali objekti mogu dodirnuti šake/ruke;
+Moj predlog za početak: svaki validan projectile–body kontakt završava epizodu.
+
+13. Da li collision mora biti potpuno binaran ili želiš različitu težinu po delu tela?
+
+Na primer, jednako tretirati stopalo i glavu ili ne.
+
+14. Da li pad nakon uspešnog izbegavanja, ali pre oporavka, znači neuspešno izbegavanje?
+
+Moj predlog: da. Uspeh zahteva i izbegavanje i stabilizaciju u definisanom vremenskom prozoru.
+
+C. Prirodni hod i motion podaci
+
+15. Da li si definitivno odlučio da koristiš AMP/MimicKit princip, a ne postojeći direktni BVH tracking reward?
+
+Ovo je najvažnija odluka.
+
+16. Da li hoćeš:
+
+punu nezavisnu AMP implementaciju u postojećem JAX/MJX pipelineu;
+adaptaciju ideje iz MimicKita bez kopiranja frameworka;
+ili prvo phase-synchronized imitation kao sigurniji baseline, pa AMP?
+
+17. Koji motion format želiš kao standardni ulaz?
+
+BVH;
+FBX;
+AMASS/SMPL;
+MimicKit format;
+više podržanih formata kroz preprocessing adaptere.
+
+18. Koji motion clipovi trenutno stvarno postoje kod tebe i imaju li ruke, torso i glavu?
+
+Treba navesti:
+
+naziv fajla;
+frame rate;
+trajanje;
+da li je loop;
+koje zglobove sadrži;
+izvor i licencu;
+da li je već retargetovan.
+
+19. Koliko različitih stilova želiš u prvoj verziji?
+
+Moj predlog za održiv početak:
+
+normalan hod;
+brži hod;
+sporiji hod ili stand transition;
+eventualno lateralni korak.
+
+Ne bih odmah ubacivao desetine klipova.
+
+20. Da li „malo brži od 2“ znači ciljna brzina preko 2 m/s?
+
+Ako da, to više može ličiti na vrlo brz hod ili prelaz ka trčanju, zavisno od modela i reference. Treba odlučiti:
+
+samo hod;
+fast walk dozvoljen;
+trčanje dozvoljeno;
+gait se bira automatski.
+
+21. Mora li robot na celom opsegu brzina izgledati prirodno ili je dovoljan jedan glavni nominalni hod?
+
+22. Da li ćeš obezbediti motion clipove za sve trenirane brzine ili očekuješ da AMP generalizuje između nekoliko clipova?
+
+23. Kada kažeš da klipovi treba automatski da se procesiraju, šta očekuješ da pipeline radi?
+
+Označi sve:
+
+učitavanje proizvoljnog clipa;
+automatsko mapiranje naziva zglobova;
+retargeting na tvoj skeleton;
+scaling prema visini modela;
+root alignment;
+uklanjanje globalne translacije;
+automatsko prepoznavanje foot contacta;
+automatsko pronalaženje loop granica;
+resampling na control frequency;
+automatsko sečenje dugog clipa na prozore;
+validacija penetracija i joint limita;
+čuvanje obrađenog dataseta;
+izveštaj o neuspešnim clipovima.
+
+24. Da li prihvataš da potpuno automatski retargeting nije pouzdano rešiv za proizvoljne skeleton-e i da mapping možda mora postojati u konfiguracionom fajlu?
+
+25. Da li AMP discriminator treba da vidi:
+
+celo telo;
+donji deo tela;
+celo telo osim ruku;
+različite feature grupe sa posebnim težinama?
+
+Pošto profesor zahteva prirodan hod, moj predlog je celo telo, ali uz mogućnost maskiranja pojedinih zglobova kroz konfiguraciju.
+
+26. Da li želiš da ruke budu aktuatori koje policy kontroliše?
+
+Trenutno imaš 18 akcija. Potrebno je izabrati:
+
+ostaju neaktuirane/fiksirane;
+dobijaju PD reference iz motion priora;
+proširuje se action space da policy kontroliše ruke;
+poseban upper-body residual kontroliše ruke samo tokom izbegavanja.
+
+27. Šta znači da ruke „ne utiču na koliziju“?
+
+lopte prolaze kroz ruke;
+kontakt sa rukom se registruje, ali ne završava epizodu;
+kontakt sa rukom je uspešan blok;
+ruke jesu validan pogodak kao svaki drugi deo tela.
+
+Za whole-body avoidance naučno je najčistije da ruke budu validan body contact. Ako ih isključiš, robot može naučiti da njima „štiti“ telo bez posledice.
+
+28. Da li želiš prirodno zamahivanje ruku tokom hoda?
+
+Ako da, mora postojati motion informacija ili struktura koja to uči. Nije dovoljno samo dodati ruke u XML.
+
+29. Koliko mora da bude jak mimic objective?
+
+Nemoj odgovoriti samo „glavni“. Izaberi semantiku:
+
+A: mimic je najveća numerička reward komponenta;
+B: mimic i task su normalizovani pa imaju kontrolisan odnos;
+C: leksikografski: bezbednost, zatim prirodnost, zatim napredovanje;
+D: adaptive weight koji slabi samo tokom neposredne pretnje.
+
+Moj predlog: ne hardkodovati 100 × mimic. Uvesti normalizovane komponente i konfigurabilan raspored težina po curriculum fazi.
+
+30. Mora li motion prior ostati jak tokom samog dodge pokreta?
+
+uvek;
+slabi kada raste procenjena opasnost;
+poseban motion dataset sadrži dodge pokrete;
+locomotion prior kontroliše donji deo tela, a upper-body reakcija ima više slobode.
+D. Statičke prepreke
+
+31. Zašto su statičke prepreke deo curriculuma?
+
+da uče navigaciju;
+da uče whole-body saginjanje;
+da pripreme collision avoidance;
+samo da povećaju raznovrsnost pre projektila.
+
+32. Da li agent dobija globalni path planner ili samo relativni cilj i lokalne prepreke?
+
+Bez planera može da se zaglavi iza prepreke iako locomotion radi dobro.
+
+33. Koji oblici ulaze u prvu verziju?
+
+Predlažem da precizno izabereš najviše tri:
+
+niske kutije koje se prekoračuju;
+visoke kutije koje se obilaze;
+horizontalna greda ispod koje se saginje;
+vertikalni stubovi;
+uski prolazi.
+
+„Tree-like“ mora biti definisano geometrijski, ne vizuelno.
+
+34. Da li prepreke mogu da se preskaču ili robot mora samo da ih obiđe/sagne se?
+
+35. Da li contact sa statičkom preprekom odmah završava epizodu?
+
+36. Da li teren ostaje potpuno ravan?
+
+Moj predlog: da. Nemoj u isti rad dodavati i rough terrain osim eventualno kao kasniji generalization test.
+
+37. Kako actor opaža statičke prepreke?
+
+ground-truth relative boxes;
+lidar/rays;
+local occupancy grid;
+depth map;
+samo najbliža prepreka.
+
+Simulation-only ne znači da input treba da bude globalna savršena mapa.
+
+E. Projektili
+
+38. Da li su svi projektili sfere?
+
+Za početak bih koristio sfere različitog poluprečnika, bez realističnog oružja ili balistike.
+
+39. Kako nastaju projektili?
+
+launcher nasumično raspoređen oko arene;
+unapred definisane tačke;
+objekat se stvara sa početnim položajem i brzinom;
+više launchera istovremeno.
+
+40. Da li putanja uključuje gravitaciju?
+
+linearna konstantna brzina;
+parabolična putanja;
+obe varijante kroz curriculum.
+
+41. Da li se projektil odbija od tla/prepreka ili nestaje nakon prvog kontakta?
+
+42. Koliko projektila može istovremeno postojati?
+
+prvo jedan;
+zatim sekvencijalni;
+zatim dva ili više simultanih.
+
+Navedi željeni maksimum.
+
+43. Da li projektil uvek cilja trenutno telo robota ili predviđenu buduću poziciju?
+
+Ovo dramatično menja težinu zadatka.
+
+44. Da li neki projektili treba namerno da promašuju?
+
+To je važno da robot ne nauči da panično reaguje na svaki vidljivi objekat.
+
+45. Koliki deo projektila treba da bude realna pretnja kolizijom?
+
+46. Da li projektil može doći:
+
+samo spreda;
+spreda i bočno;
+iz svih pravaca;
+i otpozadi?
+
+47. Koje zone tela se ciljaju tokom curriculuma?
+
+torso;
+glava;
+noge;
+slučajan body link;
+kombinacija.
+
+48. Da li želiš reaktivno ili anticipatorno izbegavanje?
+
+Reaktivno: policy vidi projektil tek nakon lansiranja.
+Anticipatorno: vidi i položaj/smer launchera pre lansiranja.
+Oba: zasebni eksperimenti.
+
+49. Koje informacije actor dobija o projektilu?
+
+Izaberi:
+
+relativna pozicija;
+relativna brzina;
+poluprečnik;
+procenjeni time-to-contact;
+predviđena tačka najbližeg prolaza;
+launcher orientation;
+raw depth/ray input.
+
+Za prvi sistem predlažem ground-truth relativnu poziciju, brzinu i veličinu; perception može ostati budući rad.
+
+50. Kako predstavljamo promenljiv broj projektila?
+
+fiksan broj slotova + maska;
+samo k najopasnijih;
+shared encoder + pooling;
+attention/set encoder.
+
+51. Kako se bira „najopasniji“ projektil?
+
+najmanji time-to-contact;
+najmanja predviđena udaljenost od bilo kog body linka;
+kombinacija.
+
+52. Da li projektil koji ide od robota treba ignorisati u actor inputu ili ostati vidljiv?
+
+53. Koji speed curriculum želiš konceptualno?
+
+Na primer:
+
+spori veliki objekti;
+brži veliki objekti;
+manji objekti;
+kraći time-to-contact;
+nasumični smerovi;
+sekvencijalni projektili;
+simultani projektili;
+neviđene kombinacije.
+
+Potvrdi redosled ili ga promeni.
+
+54. Da li brzina raste apsolutno ili na osnovu vremena do potencijalnog kontakta?
+
+Za istraživanje je time-to-contact često bolja mera težine od same brzine, jer ista brzina sa različite udaljenosti predstavlja potpuno drugačiji problem.
+
+55. Da li želiš automatski adversarial projectile generator?
+
+To bi značilo da generator bira putanje koje su trenutno blizu granice sposobnosti politike. Ovo ima paper potencijal, ali povećava rizik i scope.
+
+56. Da li želiš samo jedan globalni curriculum nivo ili svaki paralelni environment ima svoj nivo?
+
+Rudinov game-inspired curriculum koristi paralelnu populaciju i napredovanje kroz težinu; to nije isto što i ručno menjanje checkpointa.
+
+F. Curriculum
+
+57. Da li curriculum treba da bude:
+
+checkpoint-based, ručno fazno treniranje;
+automatski unutar jednog runa;
+kombinovan: veliki stageovi kroz checkpoint, podnivoi automatski.
+
+Moj predlog: kombinovan.
+
+58. Koji je minimalni redosled stageova?
+
+Predlog za diskusiju:
+
+standing + AMP;
+straight walking + AMP;
+variable-speed goal-conditioned walking;
+turning ka cilju;
+statičke visoke prepreke;
+niske/overhead prepreke;
+spori projektili iz stajanja;
+spori projektili tokom hoda;
+brži i manji projektili;
+više/neviđeni projektili.
+
+59. Da li stajanje stvarno treba da bude poseban learned skill ili samo deo motion dataseta i zero-speed komandi?
+
+60. Kada stage napreduje?
+
+Mora postojati konkretan kriterijum:
+
+success rate iznad praga;
+prosečan progress;
+collision-free rate;
+AMP score;
+kombinacija nekoliko metrika.
+
+61. Koliko uzastopnih evaluacionih prozora mora zadovoljiti prag?
+
+Ovo sprečava napredovanje zbog slučajnog dobrog batcha.
+
+62. Da li curriculum može da se vrati na lakši nivo kada performance opadne?
+
+63. Da li se pri prelasku nivoa povećava samo jedna dimenzija težine ili više odjednom?
+
+Bolje je menjati jednu glavnu dimenziju da znaš šta je izazvalo problem.
+
+64. Da li svaka faza menja reward težine ili samo distribuciju okruženja?
+
+65. Da li se AMP/mimic težina menja kroz curriculum?
+
+66. Da li se command/target speed povećava kroz curriculum?
+
+67. Da li se action scale, PD gains ili actuator limits ikada menjaju?
+
+Moj predlog: ne menjati fizičke limite između curriculum nivoa, osim ako je to eksplicitna ablation studija.
+
+68. Da li se veličina modela ili control frequency menja?
+
+Moj predlog: ne.
+
+69. Da li curriculum stanje mora da se čuva u checkpointu i nastavlja identično nakon restarta?
+
+Treba: da.
+
+70. Da li želiš curriculum dashboard/log:
+
+nivo svakog enva;
+stopa napredovanja;
+raspodela nivoa;
+uspeh po nivou;
+regresije na prethodne nivoe?
+G. Reward, constraint i prioritizacija
+
+71. Da li želiš da bezbednost bude reward ili constraint-like cilj?
+
+Opcije:
+
+veliki collision penalty + termination;
+predicted-clearance reward;
+CBF-like safety guidance;
+constrained PPO/Lagrangian;
+curriculum bez dense avoidance rewarda.
+
+PAC-MAN koristi kombinaciju CBF guidance-a i AMP-a, pa običan zbir rewarda nije jedina relevantna referenca.
+
+72. Da li u prvoj verziji želiš CBF?
+
+da, od početka;
+ne, samo kao kasniji baseline;
+ne uopšte.
+
+Moj predlog: ne u prvom milestoneu. Prvo dokazati da RL task radi.
+
+73. Da li će reward imati odvojene grupe:
+
+style;
+goal;
+safety;
+stability;
+regularization;
+
+sa zasebnim logovanjem i normalizacijom?
+
+Moj odgovor bi bio obavezno da.
+
+74. Kako rešavamo konflikt ciljeva?
+
+običan weighted sum;
+phase-dependent weights;
+adaptive threat-dependent weights;
+constrained optimization;
+zasebne politike/moduli.
+
+75. Da li goal progress meriš po Euklidskoj udaljenosti ili duž planirane putanje oko prepreka?
+
+Euklidski reward može kazniti ispravno obilaženje prepreke.
+
+76. Da li postoji time penalty?
+
+Ako je prejak, robot će praviti ružne sprintove. Ako ga nema, može predugo čekati.
+
+77. Da li success bonus postoji samo jednom ili se novi cilj generiše?
+
+78. Da li želiš penalty za veličinu evasion residuala, ako uvedemo residualnu arhitekturu?
+
+79. Da li želiš penalty za nepotrebnu reakciju na projektil koji bi svakako promašio?
+
+Ovo može biti izvedeno kao odstupanje od nominalne locomotion policy kada nema stvarne pretnje.
+
+80. Da li AMP score sme direktno da bude evaluaciona metrika?
+
+Treba imati i nezavisne metrike, jer discriminator score sam po sebi nije dovoljan dokaz prirodnosti.
+
+H. Arhitektura politike
+
+81. Da li zadržavamo jednu policy ili uvodimo dve?
+
+monolithic locomotion + avoidance;
+frozen locomotion + evasion residual;
+locomotion policy pa zajednički fine-tuning;
+mixture-of-experts.
+
+82. Ako residual: gde se dodaje?
+
+na finalne joint-position akcije;
+u skriveni latent;
+na goal/velocity komandu;
+zaseban upper-body residual.
+
+83. Da li postojeći actor kod može lako da se razdvoji na encoder i action head ili Codex treba da ga refaktoriše?
+
+84. Da li želiš da locomotion checkpoint bude immutable baseline?
+
+85. Da li evasion trening sme da menja AMP discriminator?
+
+86. Da li evasion policy vidi nominalnu locomotion akciju kao input?
+
+87. Da li actor koristi istoriju?
+
+frame stacking;
+MLP bez istorije;
+GRU/LSTM;
+temporal projectile encoder.
+
+Za procenu putanje može biti dovoljna trenutna pozicija + brzina, ali history je koristan ako kasnije ukloniš privileged velocity.
+
+88. Šta critic dodatno vidi?
+
+Predlog privileged critic inputa:
+
+globalne pozicije i brzine svih projektila;
+najbližu tačku između putanje i body linkova;
+true time-to-contact;
+target i obstacle geometry;
+curriculum level;
+termination reason;
+možda AMP/reference features.
+
+89. Da li curriculum parametri smeju u critic input?
+
+90. Da li actor dobija curriculum level?
+
+Moj predlog: ne direktno, osim ako predstavlja fizički opažljivu informaciju.
+
+91. Da li zadržavamo 18 position-offset akcija i postojeći PD interfejs?
+
+92. Ako dodajemo ruke, koliko novih aktuatora?
+
+Potrebno je dobiti tačan spisak iz XML-a.
+
+93. Da li joint targets ostaju offset od neutralne poze ili postaju residual na AMP/locomotion target?
+
+94. Da li zadržavamo action smoothing α=0.5 ili želimo konfigurabilan smoothing po joint grupi?
+
+Brze reakcije mogu zahtevati manje smoothinga u torso/arms nego u nogama.
+
+95. Da li control rate ostaje 50 Hz i physics 200 Hz?
+
+Ne bih menjao bez merenja.
+
+I. XML i fizički model
+
+96. Koji XML je zvanični model za master?
+
+Repo je ranije imao više modelskih varijanti. Mora postojati jedan canonical XML.
+
+97. Da li prihvataš izmene XML-a ako audit pokaže problem?
+
+masa i inercija;
+joint limits;
+actuator gears;
+kp/kd;
+collision geom;
+foot geometry;
+damping/friction;
+frozen DoF.
+
+98. Da li Codex treba prvo da napravi automatski XML audit bez menjanja modela?
+
+Moj predlog: da.
+
+99. Koji body linkovi smeju da dodiruju pod?
+
+100. Koji body linkovi ulaze u projectile collision?
+
+101. Da li geometrija za vizuelni model i collision geometrija treba da budu odvojene?
+
+102. Da li projektil treba da registruje samo prvi kontakt ili sve kontakte u jednom physics koraku?
+
+103. Da li pogođeni deo tela treba da se loguje?
+
+Obavezno za evaluaciju.
+
+J. Algoritamska i računarska efikasnost
+
+104. Šta podrazumevaš pod „optimizacija mora biti cilj“?
+
+Izaberi sve relevantno:
+
+više environment steps/s;
+manje wall-clock vremena do prve uspešne policy;
+manje ukupnih sampleova;
+manje GPU memorije;
+stabilnije učenje kroz seedove;
+automatski curriculum;
+brži environment reset;
+efikasnije projectile collision računanje;
+kompilacija bez čestih JAX recompilationa.
+
+105. Koji hardver ćeš stvarno koristiti za finalne treninge?
+
+Navedi GPU, VRAM, RAM i CPU.
+
+106. Koliki je trenutno izmeren throughput:
+
+bez domain randomization;
+sa domain randomization;
+sa BVH/reference;
+broj paralelnih envova;
+compile time;
+memory usage?
+
+107. Koji je cilj efikasnosti koji želiš da tvrdiš?
+
+relativno ubrzanje u odnosu na trenutni repo;
+apsolutno vreme do milestonea;
+scaling kriva prema broju envova;
+sample-efficiency curriculuma.
+
+108. Da li pristaješ da „Learning to Walk in Minutes“ bude metodološka referenca, a ne cilj da ponoviš njihove minute?
+
+109. Da li treba napraviti benchmark skriptu koja automatski testira broj envova i nalazi najbolji throughput pre treninga?
+
+110. Da li treba ukloniti ili prepraviti postojeći PerEpisodeDomainRandomizationVmapWrapper pre glavnog rada?
+
+Tvoje beleške opravdano sumnjaju da je taj deo preskup i da utiče na training regime.
+
+111. Da li domain randomization uopšte treba, pošto ne radiš sim-to-real?
+
+Moj predlog: samo mala fizička randomizacija kao robustnost/regularizacija, i tek pri kraju.
+
+112. Da li želiš profilisanje po funkcijama/JAX traceovima kao zvaničan milestone?
+
+113. Da li svaki eksperiment mora zapisivati:
+
+steps/s;
+environment transitions;
+update count;
+wall-clock;
+compilation time;
+peak memory;
+hardware;
+seed;
+git commit;
+config hash?
+
+Moj predlog: da.
+
+K. PPO i reset infrastruktura
+
+114. Da li prvo menjamo postojeći PPO ili pokušavamo migraciju na RSL-RL/Isaac stil?
+
+Pošto je projekat MJX/JAX, migracija frameworka verovatno bi bila prevelik rizik. Možemo preneti principe bez migracije.
+
+115. Da li Codex prvo mora da proveri podržava li trenutni PPO zaseban terminated i truncated bootstrap?
+
+116. Da li ostaje unroll_length=20, discounting=0.97 i postojeći episode length ili želiš da ih odredimo eksperimentalno?
+
+Tvoja beleška navodi upravo te postojeće vrednosti i sumnju da nisu dobro usklađene sa dugim kontakt taskom.
+
+117. Da li želiš veći PPO horizon kao obaveznu promenu ili benchmark između više vrednosti?
+
+Bolje je benchmark, ne slepa zamena.
+
+118. Koliko seedova možeš računarski da priuštiš po glavnoj konfiguraciji?
+
+Minimum za paper-oriented poređenje: 3; poželjno 5.
+
+119. Da li checkpoint mora sadržati optimizer, normalization statistike, curriculum state, replay/discriminator buffer i RNG state?
+
+120. Da li evaluacija mora biti potpuno deterministična za dati seed/scenario manifest?
+
+L. Evaluacija
+
+121. Koja je minimalna stopa dolaska do cilja bez projektila koju prihvataš?
+
+122. Koji je minimalni survival/collision-free rate sa projektilima?
+
+123. Koliko dugo robot mora hodati da bi se hod smatrao stabilnim?
+
+124. Kako ćemo ocenjivati prirodnost?
+
+Izaberi najmanje tri nezavisne mere:
+
+AMP score;
+gait period stabilnost;
+left/right simetrija;
+foot slip;
+action rate/jerk;
+mechanical power;
+joint-limit violations;
+odstupanje od motion dataset distribucije;
+slepa ljudska video procena.
+
+125. Da li se prirodnost meri:
+
+bez pretnje;
+tokom reakcije;
+tokom recoveryja;
+odvojeno u sva tri prozora?
+
+Moj predlog: odvojeno.
+
+126. Kako definišemo recovery time?
+
+Na primer, vreme do ponovnog dostizanja normalnog command/goal i style kvaliteta nakon prolaska projektila.
+
+127. Kako merimo granicu sposobnosti?
+
+Predlog: success-rate mapa preko:
+
+projectile speed;
+launch distance;
+projectile radius;
+target body region;
+approach angle;
+broj simultanih pretnji.
+
+128. Koji prag uspeha određuje „maksimalnu brzinu koju izbegava“?
+
+Na primer, najveća brzina pri kojoj success rate ostaje iznad unapred zadatog praga na dovoljnim broju scenarija.
+
+129. Da li test brzine mora biti bisection/search procedura umesto ručno izabranih brzina?
+
+Ovo direktno odgovara tvojoj ideji min(body capability) / max projectile speed, ali metodološki čistije.
+
+130. Da li će se ista granica meriti za:
+
+stajanje;
+hod ka cilju;
+bočno kretanje;
+različite faze gait ciklusa?
+
+131. Koji baselineovi su realno izvodljivi?
+
+Moj predlog:
+
+trenutna/obnovljena locomotion policy bez projectile inputa;
+monolithic AMP + goal + projectile policy;
+pretrained locomotion + action residual;
+opciono latent residual;
+bez curriculuma naspram sa curriculumom.
+
+132. Da li je glavna ablation studija curriculum ili residual arhitektura?
+
+Ne može sve biti jednako centralno.
+
+133. Da li želiš generalization test na neviđenim:
+
+brzinama;
+veličinama;
+smerovima;
+broju projektila;
+oblicima prepreka;
+target udaljenostima?
+
+134. Koliko epizoda po evaluacionoj tački možeš da priuštiš?
+
+135. Da li evaluacioni scenario set treba unapred generisati i verzionisati kao JSON/CSV manifest?
+
+Moj predlog: da.
+
+M. Reference u kodu
+
+136. Da li želiš reference samo za hardkodovane naučne vrednosti ili za svaku važnu odluku?
+
+Predlog kategorija:
+
+PAPER-DERIVED;
+CODE-DERIVED;
+EXPERIMENTAL-CHOICE;
+MODEL-SPECIFIC;
+ARBITRARY-DEFAULT.
+
+137. Kako želiš da reference izgledaju?
+
+Na primer:
+
+# PAPER-DERIVED:
+# Rudin et al., CoRL 2021, Sec. 3.2, Eq. 4.
+# Used as the initial curriculum concept; value adapted for this model.
+
+138. Da li svaka konfiguraciona vrednost treba da ima:
+
+izvor;
+originalnu vrednost;
+našu vrednost;
+razlog odstupanja;
+datum/provereni commit repoa?
+
+139. Da li želiš centralni REFERENCES.md koji mapira:
+
+config ključ;
+vrednost;
+formula;
+paper;
+sekcija/jednačina;
+repo fajl i linije;
+objašnjenje adaptacije?
+
+140. Da li želiš da se reference nalaze i u kodu i u centralnom dokumentu ili samo u dokumentu?
+
+Moj predlog: kratka oznaka u kodu, puna evidencija u dokumentu.
+
+141. Da li prihvataš da mnoge vrednosti neće imati paper referencu jer su specifične za tvoj model?
+
+Takve vrednosti moraju biti jasno označene kao kalibracija/eksperimentalni izbor, a ne da im Codex izmisli izvor.
+
+142. Koji radovi su obavezni izvori?
+
+Trenutna lista verovatno:
+
+DeepLoco;
+Emergence;
+DeepMimic;
+AMP;
+Learning to Walk in Minutes;
+ASE;
+Hiking in the Wild;
+Bullet Time;
+PAC-MAN.
+
+Potvrdi da li dodajemo još nešto.
+
+143. Da li Codex sme da koristi samo radove i repoe koje mu priložiš ili sme da predloži dodatnu literaturu?
+
+144. Da li svaka formula mora biti napisana u LaTeX-u u dokumentaciji i identično imenovana u kodu?
+
+N. Način rada sa repoom
+
+145. Da li hoćeš jednu veliku Codex instrukciju ili više strogo odvojenih milestone instrukcija?
+
+Moj snažan predlog: više milestoneova.
+
+146. Da li Codex prvo sme samo da analizira repo i napiše plan, bez promene koda?
+
+Moj predlog: obavezno.
+
+147. Da li svaka faza mora imati:
+
+cilj;
+dozvoljene fajlove za promenu;
+zabranjene promene;
+testove;
+acceptance criteria;
+benchmark pre/posle;
+rollback plan?
+
+148. Da li postojeće ponašanje mora ostati dostupno kao legacy preset?
+
+Na primer:
+
+legacy_joystick;
+amp_goal_locomotion;
+projectile_curriculum;
+evaluation.
+
+149. Da li želiš backward compatibility za postojeće checkpointove?
+
+150. Da li Codex sme refaktorisati velike fajlove kao biomechanics_env.py ili prvo mora dodavati modularne komponente bez velikog prepisivanja?
+
+151. Da li želiš unit testove za:
+
+projectile trajectory;
+collision masks;
+timeout bootstrap;
+curriculum promotion/demotion;
+target generation;
+reward decomposition;
+motion preprocessing;
+AMP dataset batching;
+checkpoint restoration;
+evaluation frontier search?
+
+152. Da li želiš integration smoke test koji trenira mali broj envova nekoliko updateova i proverava NaN/shape/recompilation probleme?
+
+153. Da li očekuješ da Codex izvršava trening ili samo pripremi kod i kratke smoke testove?
+
+154. Koji operativni sistem i tačna komanda trenutno pokreću uspešan trening?
+
+155. Koji branch treba koristiti i da li Codex sme da pravi nove branch-eve/commitove?
+
+O. Resursi i rok
+
+156. Koliko vremena imaš do predaje mastera?
+
+157. Koliko ukupnih velikih trening runova realno možeš da izvršiš?
+
+158. Koliko dugo jedan run sme maksimalno trajati?
+
+159. Koliko prostora imaš za checkpointove, motion data i evaluacione video-fajlove?
+
+160. Da li profesor očekuje samo funkcionalan demo ili i formalne eksperimente sa više seedova i baselineovima?
+
+161. Da li profesor mora unapred da odobri promenu teme sa difficult terrain na projectile avoidance?
+
+162. Da li želiš prvo napraviti dvostruki plan:
+
+Master-safe scope
+Paper-extension scope
+
+Moj odgovor: obavezno.
+
+Odgovori prvo na ovih 20 ključnih
+
+Ne moraš odmah svih 162. Prvi paket koji otključava arhitekturu je:
+
+1. Glavni task: A/B/C
+2. Glavno istraživačko pitanje: A/B/C/D ili tvoje
+3. Scope: minimalno/srednje/paper-oriented
+4. Simulation-only: da/ne
+5. Goal success definicija:
+6. Novi cilj nakon dolaska ili kraj epizode:
+7. AMP ili phase tracking kao baza:
+8. Koji motion clipovi trenutno postoje:
+9. Da li clipovi imaju celo telo:
+10. Da li dodajemo aktuirane ruke:
+11. Da li kontakt projektila sa rukama znači pogodak:
+12. Monolithic ili locomotion + residual:
+13. Statičke prepreke koje želiš:
+14. Actor projectile input:
+15. Reaktivno ili anticipatorno:
+16. Maksimalan broj simultanih projektila:
+17. Automatski ili checkpoint curriculum:
+18. Glavna ablation: curriculum ili residual:
+19. Hardver i VRAM:
+20. Rok i maksimalno prihvatljivo trajanje jednog runa:
+
+Posle tog paketa mogu da suzim preostala pitanja samo na ono što zaista zavisi od tvojih odgovora.
+
+human_male_180cm_75kg_standard_trainfast_v19(2).xml
+File
+okej ali hocu da mi napravis moj cilj je i dalje ovo maks, neka za sad bude realno, ali ti mi slisli i ove druge faze koje su nerealne, pa nek bude u koracima, ako uspem jednu fazu nek idemo na drugu, akko uspe drugi idemo na treci i nek treci bude koancni i ovo nikad necu realističan injury/damage model;
+sim-to-real domain randomization.
+1. Thu Aug  6 15:45:50 2026
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 610.47                 KMD Version: 610.47        CUDA UMD Version: 13.3     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 2060      WDDM  |   00000000:01:00.0 Off |                  N/A |
+| N/A   83C    P8              8W /   80W |     304MiB /   6144MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1348    C+G   ...Browser\Application\brave.exe      N/A      |
+|    0   N/A  N/A            4124    C+G   ...ffice\root\Office16\EXCEL.EXE      N/A      |
+|    0   N/A  N/A            6204    C+G   C:\Windows\explorer.exe               N/A      |
+|    0   N/A  N/A           11152    C+G   ...Browser\Application\brave.exe      N/A      |
++-----------------------------------------------------------------------------------------+
+
+python train.py 
+  --timesteps 180000000 
+  --num-envs 512 
+  --num-eval-envs 16 
+  --num-evals 35 
+  --batch-size 256 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_ref_bvh_v10_standard_resume3_from_29286400_100m_accurate_ppo_BiomechanicsHumanJoystickStandard_20260625_0018_100m_seed7_rew_758p4744_best_1029p5856_s/checkpoints/000087040000 
+  --run-tag v10_best87040_erfi_dr_180m 
+  --with-erfi 
+  --with-domain-randomization
+Pre toga, uspešan 100m resume bez ERFI/DR:
+python train.py 
+  --timesteps 100000000 
+  --num-envs 512 
+  --num-eval-envs 16 
+  --num-evals 30 
+  --batch-size 256 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_ref_bvh_v10_standard_resume2_from_50135040_50m_accurate_ppo_BiomechanicsHumanJoystickStandard_20260624_1552_50m_seed7_running/checkpoints/000029286400 
+  --run-tag v10_standard_resume3_from_29286400_100m
+Forward BVH resume koji je dao lep visok reward:
+python train.py 
+  --command-profile forward 
+  --timesteps 8000000 
+  --num-envs 1024 
+  --num-eval-envs 16 
+  --num-evals 4 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_forward_ref_bvh_v10_18350_resume_forward_accurate_ppo_BiomechanicsHumanJoystickStandard_20260621_0254_80m_seed7_running/checkpoints/000053739520 
+  --run-tag v10_ref_root_foot_gate
+I njegov prethodni duži forward resume:
+python train.py 
+  --command-profile forward 
+  --timesteps 80000000 
+  --num-envs 1024 
+  --num-eval-envs 16 
+  --num-evals 25 
+  --reference-gait bvh 
+  --reference-gait-list BVH_walking_animation/tier1_debug_10.txt 
+  --xml-path generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml 
+  --legacy-action-prior 
+  --resume-from runs/biomechanics_noerfi_nodr_forward_ref_bvh_gym_unitree_v10_deb_accurate_ppo_BiomechanicsHumanJoystickStandard_20260620_0950_20m_seed7_rew_97p6851_best_106p0078_s/checkpoints/000018350080 
+  --run-tag v10_18350_resume_forward
+
+3. imam folder neki evo attachovao sam al def treba da se ozbiljno proveri 
+4. ja sam imao 10 nekih i random su se ubacivali
+5 i 6 kako ti kazes

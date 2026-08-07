@@ -559,6 +559,22 @@ def default_biomechanics_env_config() -> config_dict.ConfigDict:
         xml_path=None,
         legacy_action_prior=False,
         command_resample_steps=500,
+        training_mode="legacy_ppo",
+        curriculum_enabled=False,
+        curriculum_start_level=0,
+        goal_conditioned=False,
+        goal_start_level=0,
+        goal_include_phase=False,
+        goal_target_radius=0.35,
+        goal_brake_radius=0.70,
+        goal_speed_tolerance=0.15,
+        goal_yaw_tolerance_rad=0.2617993878,
+        goal_dwell_time_seconds=1.5,
+        random_motion_init=False,
+        motion_init_dataset=None,
+        motion_init_probability=0.8,
+        random_heading_init=False,
+        state_perturbation_scale=0.01,
         tracking_sigma=0.25,
         action_noise_std=0.03,
         episode_bias_std=0.02,
@@ -567,6 +583,13 @@ def default_biomechanics_env_config() -> config_dict.ConfigDict:
         enable_erfi=True,
         init_qpos_file=None,
         impl="jax",
+        physics_backend="mjx_jax",
+        warp_naconmax=None,
+        warp_njmax=None,
+        warp_num_worlds=None,
+        warp_naconmax_source=None,
+        warp_njmax_source=None,
+        warp_graph_mode="warp",
     )
 
 
@@ -628,9 +651,18 @@ class EnvConfig:
     # standard -> flat terrain, hardcore -> rough terrain.
     env_version: str = "standard"
 
-    # "jax" je default jer lokalni "warp" backend trenutno puca na verzijskom
-    # konfliktu warp/mujoco-mjx. Kad se verzije srede, warp moze biti brzi.
+    # Backend is explicit in run/checkpoint metadata. MJX-Warp is opt-in and
+    # never falls back to MJX-JAX when conversion or execution fails.
     playground_impl: str = "jax"
+    physics_backend: str = "mjx_jax"
+    # MJX-Warp semantics: naconmax is total across all vectorized worlds;
+    # njmax is per world. None selects documented engineering defaults.
+    warp_naconmax: int | None = None
+    warp_njmax: int | None = None
+    warp_num_worlds: int | None = None
+    warp_naconmax_source: str | None = None
+    warp_njmax_source: str | None = None
+    warp_graph_mode: str = "warp"
 
     # "standard" je pun joystick zadatak: napred/nazad, lateralno i yaw.
     # "forward" ostaje dostupan samo kao bootstrap curriculum.
@@ -667,6 +699,25 @@ class EnvConfig:
     # Default: sim_dt=0.005 -> 4 substep-a po policy koraku.
     accurate_physics: bool = True
 
+    # Explicit Phase 1 task wiring. Legacy remains the default and preserves
+    # the direct-BVH/joystick observation and reward contract.
+    training_mode: str = "legacy_ppo"
+    curriculum_enabled: bool = False
+    curriculum_start_level: int = 0
+    goal_conditioned: bool = False
+    goal_start_level: int = 0
+    goal_include_phase: bool = False
+    goal_target_radius: float = 0.35
+    goal_brake_radius: float = 0.70
+    goal_speed_tolerance: float = 0.15
+    goal_yaw_tolerance_rad: float = 0.2617993878
+    goal_dwell_time_seconds: float = 1.5
+    random_motion_init: bool = False
+    motion_init_dataset: str | None = None
+    motion_init_probability: float = 0.8
+    random_heading_init: bool = False
+    state_perturbation_scale: float = 0.01
+
 
 # Dataclass iz istog razloga kao EnvConfig: trening skripti treba kratak
 # konstruktor, checkpoint cuva __dict__, a load moze da uradi TrainConfig(**...).
@@ -691,6 +742,19 @@ class TrainConfig:
     save_checkpoints: bool = True
     checkpoint_out: str | None = None
     resume_from: str | None = None
+    allow_xml_hash_mismatch: bool = False
     run_tag: str | None = None
     debug_run: bool = False
     bare: bool = False
+    training_mode: str = "legacy_ppo"
+    amp_enabled: bool = False
+    curriculum_enabled: bool = False
+    goal_conditioned: bool = False
+    amp_dataset: str = (
+        "artifacts/motion/cmu_walk_amp_initial_v1/processed_dataset.npz"
+    )
+    amp_feature_config: str = "configs/motion/amp_features_phase1_v2.yaml"
+    amp_style_reward_weight: float = 0.2
+    technical_smoke: bool = False
+    profile_training: bool = False
+    log_jax_compiles: bool = False

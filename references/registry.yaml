@@ -1,0 +1,560 @@
+# Phase 1 reference registry.
+# Keep entries conservative: no section/equation/line fields are filled unless
+# they have been verified directly from the source.
+
+AMP2021-PAPER:
+  type: PAPER_DERIVED
+  source:
+    title: "AMP: Adversarial Motion Priors for Stylized Physics-Based Character Control"
+    authors: "Peng et al."
+    year: 2021
+    section: "UNVERIFIED"
+    equation: "UNVERIFIED"
+    url: "https://xbpeng.github.io/projects/AMP/"
+  used_in:
+    - "REFERENCES.md"
+  adaptation:
+    original: "UNVERIFIED"
+    project: "No formula implementation in Minibatch 0."
+    reason: "Registered as a required Phase 1 source before AMP implementation."
+
+DEEPMIMIC2018-PAPER:
+  type: PAPER_DERIVED
+  source:
+    title: "DeepMimic: Example-Guided Deep Reinforcement Learning of Physics-Based Character Skills"
+    authors: "Peng et al."
+    year: 2018
+    section: "UNVERIFIED"
+    equation: "UNVERIFIED"
+    url: "https://xbpeng.github.io/projects/DeepMimic/index.html"
+  used_in:
+    - "REFERENCES.md"
+  adaptation:
+    original: "UNVERIFIED"
+    project: "No formula implementation in Minibatch 0."
+    reason: "Registered as a required Phase 1 source for future motion initialization/tracking audit."
+
+ASE2022-PAPER:
+  type: PAPER_DERIVED
+  source:
+    title: "ASE: Large-Scale Reusable Adversarial Skill Embeddings for Physically Simulated Characters"
+    authors: "Peng et al."
+    year: 2022
+    section: "UNVERIFIED"
+    equation: "UNVERIFIED"
+    url: "https://research.nvidia.com/labs/toronto-ai/ASE/"
+  used_in:
+    - "REFERENCES.md"
+  adaptation:
+    original: "UNVERIFIED"
+    project: "No formula implementation in Minibatch 0."
+    reason: "Registered as a required Phase 1 source for future dataset infrastructure decisions."
+
+RUDIN2022-MASSIVELY-PARALLEL:
+  type: PAPER_DERIVED
+  source:
+    title: "Learning to Walk in Minutes Using Massively Parallel Deep Reinforcement Learning"
+    authors: "Rudin et al."
+    year: 2022
+    section: "UNVERIFIED"
+    equation: "UNVERIFIED"
+    url: "https://proceedings.mlr.press/v164/rudin22a.html"
+  used_in:
+    - "REFERENCES.md"
+  adaptation:
+    original: "UNVERIFIED"
+    project: "Minibatch 0 benchmark records env count, compile time, throughput, platform, device, and seed."
+    reason: "Registered as a required Phase 1 source for parallelization/curriculum principles; no claim of matching paper results."
+
+PHASE1-AUDIT-XML-DIFF:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 0 XML audit requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 0.3"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "tools/audit_xml_models.py"
+  adaptation:
+    original: "Compare v16 and v19 XML structure and compatibility."
+    project: "Produces JSON and Markdown summaries from XML and MuJoCo metadata."
+    reason: "Audit-only infrastructure; no runtime model change."
+
+PHASE1-AUDIT-MOTION-LARGE-JUMP-THRESHOLD:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 0 BVH audit requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 0.4"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "tools/audit_motion_dataset.py"
+  adaptation:
+    original: "Identify large frame-to-frame jumps."
+    project: "Reports a warning if max retargeted actuator jump exceeds 1.0 rad per BVH frame."
+    reason: "Audit heuristic only; does not reject current clips and is not a training threshold."
+
+BRAX0142-PPO-TRUNCATION-GAE:
+  type: REFERENCE_CODE_DERIVED
+  source:
+    title: "Brax PPO loss implementation"
+    authors: "Brax project"
+    year: 2026
+    section: "brax.training.agents.ppo.losses.compute_ppo_loss and compute_gae"
+    equation: "N/A"
+    url: "Installed local package brax==0.14.2"
+  used_in:
+    - "tests/test_timeout_bootstrap.py"
+    - "docs/phase1/01_training_infrastructure.md"
+  adaptation:
+    original: "PPO derives termination from discount and truncation, then passes separate truncation and termination arrays to compute_gae."
+    project: "Pins terminal-vs-timeout value target behavior with a deterministic synthetic rollout."
+    reason: "Minibatch 1 termination semantics must match the installed Brax PPO path without editing Brax internals."
+
+PHASE1-TERMINATION-TAXONOMY:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 1 termination requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 1.2"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "phase1_termination.py"
+    - "biomechanics_env.py"
+    - "train.py"
+    - "evaluate.py"
+    - "tests/test_termination_semantics.py"
+  adaptation:
+    original: "Expose terminated, truncated, and stable integer termination_reason codes."
+    project: "Adds JIT-safe integer reason codes and metrics while preserving Brax-compatible done."
+    reason: "Training, evaluation, and logs need timeout/fall/numerical failure separation."
+
+PHASE1-RUN-MANIFEST:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 1 run manifest requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 1.4"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "phase1_manifest.py"
+    - "train.py"
+    - "tests/test_run_manifest.py"
+    - "tests/test_checkpoint_compatibility.py"
+  adaptation:
+    original: "Record run config, asset hashes, hardware/software, shapes, PPO parameters, checkpoint parent, and final status."
+    project: "Writes run_manifest.json before training and checks resume dimensions plus XML hash with an explicit override."
+    reason: "Legacy shape-only resume is insufficient for Phase 1 reproducibility."
+
+PHASE1-LEGACY-V16-PRESETS:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 1 preset requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 1.5"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "phase1_presets.py"
+    - "train.py"
+    - "tests/test_phase1_presets.py"
+  adaptation:
+    original: "Add legacy and Phase 1 preset names, keep v16 canonical, and reject AMP/goal placeholders."
+    project: "Adds runnable v16 legacy/infrastructure presets and non-runnable AMP/goal placeholders with a fixed error message."
+    reason: "Preset names make future smoke tests reproducible without silently changing legacy behavior."
+
+PHASE1-REWARD-DECOMPOSITION:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 1 reward logging requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 1.6"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "biomechanics_env.py"
+    - "tests/test_reward_decomposition.py"
+  adaptation:
+    original: "Log grouped reward diagnostics without changing the existing reward formula."
+    project: "Computes component and group metrics from the same weighted terms used by the scalar reward, with terminal override separate."
+    reason: "Diagnostics are needed before reward changes; this is not a reward redesign."
+
+PHASE1-BENCHMARK-MODES:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 1 benchmark requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 1.7 and 1.8"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "tools/benchmark_training.py"
+    - "docs/phase1/00_repository_audit.md"
+    - "docs/phase1/01_training_infrastructure.md"
+  adaptation:
+    original: "Separate env_rollout and ppo_train_step modes, record memory snapshots and JAX allocator environment variables."
+    project: "Adds benchmark modes and records timing/memory methodology; post-change GPU run is blocked by non-CUDA JAX in the active environments."
+    reason: "Throughput and PPO update timing need separate measurement before capacity decisions."
+
+PHASE1-MOTION-MANIFEST-CACHE:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 2 motion dataset pipeline requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 2.4, 2.18, 2.19"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/cmu_walk_phase1_v1.yaml"
+    - "motion/manifest.py"
+    - "motion/cache.py"
+    - "motion/dataset.py"
+    - "tools/build_motion_dataset.py"
+  adaptation:
+    original: "Create a versioned manifest, content hashes, content-addressed cache, build reports, and static processed arrays."
+    project: "Adds YAML manifest loading, per-clip hashes, manifest/mapping/XML/feature cache key, NPZ dataset output, and JSON/Markdown reports."
+    reason: "Future AMP code needs reproducible processed motion data without manual BVH cutting."
+
+PHASE1-CMU-V16-SIX-JOINT-MAPPING:
+  type: MODEL_CALIBRATED
+  source:
+    title: "Project legacy BVH retargeting behavior"
+    authors: "Local project code"
+    year: 2026
+    section: "bvh_reference.load_bvh_reference"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/cmu_to_biomechanics_v1.yaml"
+    - "motion/skeleton_mapping.py"
+    - "motion/retargeting.py"
+    - "tests/test_motion_legacy_compatibility.py"
+  adaptation:
+    original: "Legacy direct-BVH workflow maps six CMU Xrotation channels to six actuated leg targets with fixed signs/scales/offset baselines."
+    project: "New pipeline preserves these six mappings numerically within tolerance while reporting other DoFs as ambiguous or ignored."
+    reason: "Minibatch 2 must keep successful checkpoint/direct-BVH behavior functional and unchanged."
+
+PHASE1-ROOT-HEADING-CONVERSION:
+  type: MODEL_CALIBRATED
+  source:
+    title: "Project Phase 1 BVH-to-MuJoCo root conversion"
+    authors: "Project implementation"
+    year: 2026
+    section: "motion.preprocessing"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "motion/preprocessing.py"
+    - "tests/test_motion_invariance.py"
+    - "docs/phase1/02_motion_dataset_pipeline.md"
+  adaptation:
+    original: "CMU BVH root coordinates are treated as X lateral, Y up, Z forward; MuJoCo root coordinates as X forward, Y left, Z up."
+    project: "Converts root position to [bvh_z, bvh_x, bvh_y], subtracts initial XY and yaw when normalize_heading is enabled, and derives local velocities."
+    reason: "Phase 1 AMP features must be global-XY and global-heading invariant."
+
+PHASE1-MOTION-RESAMPLING:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 resampling implementation"
+    authors: "Project implementation"
+    year: 2026
+    section: "motion.preprocessing.resample_array"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "motion/preprocessing.py"
+    - "tests/test_motion_resampling.py"
+  adaptation:
+    original: "Resample BVH clips from source frame time to target control rate."
+    project: "Uses linear interpolation for translations and unwrapped scalar angles, then finite differences for velocities and normalized yaw quaternions."
+    reason: "The controller runs at 50 Hz while current BVH clips are approximately 120 Hz."
+
+PHASE1-AMP-FEATURE-LAYOUT:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 AMP feature API requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 2.13"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/amp_features_phase1_v1.yaml"
+    - "motion/features.py"
+    - "tests/test_motion_features.py"
+    - "artifacts/motion/amp_feature_layout_phase1_v1.json"
+  adaptation:
+    original: "Provide matching motion and policy-state feature extraction APIs and a machine-readable feature layout."
+    project: "Defines root height, local root velocities, selected joint positions, and selected joint velocities; body/contact groups are present but disabled."
+    reason: "AMP Minibatch 3 needs a stable feature order before discriminator implementation."
+
+PHASE1-MOTION-SAMPLING-DISTRIBUTION:
+  type: EXPERIMENTALLY_SELECTED
+  source:
+    title: "Project Phase 1 initial motion sampling distribution"
+    authors: "Project instructions and implementation"
+    year: 2026
+    section: "Minibatch 2.12"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/cmu_walk_phase1_v1.yaml"
+    - "motion/sampler.py"
+    - "artifacts/motion/cmu_walk_phase1_v1/sampling_distribution.json"
+  adaptation:
+    original: "Choose an explicit clip sampling distribution."
+    project: "Uses uniform_by_clip so each of the ten debug walking clips has probability 0.1."
+    reason: "Avoids accidentally giving longer clips more weight in the first AMP experiment."
+
+PHASE1-MOTION-VALIDATION:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 motion validation requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 2.15, 2.16, 2.17"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "motion/validation.py"
+    - "tests/test_motion_validation.py"
+    - "artifacts/motion/cmu_walk_phase1_v1/validation_report.json"
+  adaptation:
+    original: "Report accepted/warning/rejected clip status, joint-limit analysis, and loopability."
+    project: "Adds finite/shape/quaternion checks, root speed and angular jump warnings, joint-limit exceedance reports, valid window counts, and loopability classification."
+    reason: "Clips should not be marked accepted only because the parser succeeds."
+
+PHASE1-MOTION-INCH-SCALE:
+  type: MODEL_CALIBRATED
+  source:
+    title: "Project Phase 1 Minibatch 2.5 BVH root-unit calibration"
+    authors: "Project implementation"
+    year: 2026
+    section: "docs/phase1/03_amp_bootstrap.md"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/cmu_walk_phase1_v1.yaml"
+    - "configs/motion/cmu_walk_amp_initial_v1.yaml"
+    - "motion/retargeting.py"
+    - "tests/test_motion_scaling.py"
+  adaptation:
+    original: "Raw BVH translation units produced impossible speeds when treated as meters."
+    project: "Compares raw meters, centimeters, inches, skeleton-height ratio, and leg-length ratio; selects fixed_scale=0.0254 as model-calibrated."
+    reason: "Corrected root speeds become plausible slow/normal walking values without scaling joint angles or angular velocities."
+
+PHASE1-MOTION-PREVIEW:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 2.5 visual preview requirement"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 2.5 A2"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "tools/render_motion_dataset.py"
+    - "artifacts/motion_previews/cmu_walk_amp_initial_v1/preview_report.json"
+  adaptation:
+    original: "Generate preview for each selected clip or report failure."
+    project: "Writes matplotlib kinematic preview PNGs with root path, side/root-height view, speed, and mapped joint traces."
+    reason: "Allows quick visual validation while explicitly avoiding dynamic feasibility claims."
+
+PHASE1-AMP-FEATURE-LAYOUT-V2:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 final minimal AMP feature layout"
+    authors: "Project instructions and implementation"
+    year: 2026
+    section: "Minibatch 2.5 A5"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/amp_features_phase1_v2.yaml"
+    - "tests/test_motion_feature_parity.py"
+  adaptation:
+    original: "Compare minimal, controlled-body, and body-aware feature sets."
+    project: "Selects minimal 19-dimensional layout because torso/pelvis and body features are not yet sufficiently verified."
+    reason: "Expert and policy features must share reliable units, frame, order, and shape before discriminator training."
+
+PHASE1-AMP-INITIAL-SUBSET:
+  type: EXPERIMENTALLY_SELECTED
+  source:
+    title: "Project Phase 1 initial AMP clip subset"
+    authors: "Project implementation"
+    year: 2026
+    section: "configs/motion/cmu_walk_amp_initial_v1.yaml"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "configs/motion/cmu_walk_amp_initial_v1.yaml"
+    - "tests/test_motion_clip_subset.py"
+  adaptation:
+    original: "Choose 3-6 initial clips according to calibrated scale, retargeting quality, speed, warnings, and preview status."
+    project: "Selects four walking clips for the first AMP technical smoke."
+    reason: "Keeps the first discriminator dataset small and inspectable."
+
+PHASE1-AMP-DISCRIMINATOR-BOOTSTRAP:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 minimal AMP discriminator implementation"
+    authors: "Project implementation"
+    year: 2026
+    section: "amp/"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "amp/discriminator.py"
+    - "amp/loss.py"
+    - "amp/trainer.py"
+    - "tests/test_amp_discriminator.py"
+    - "tests/test_amp_loss.py"
+    - "tests/test_amp_reward.py"
+  adaptation:
+    original: "Add a minimal AMP system with discriminator, loss, reward, replay buffer, normalizer, and checkpoint smoke."
+    project: "Implements a Flax MLP discriminator, expert/policy BCE, gradient penalty, finite style reward transform, and tiny smoke updater."
+    reason: "Provides technical validation before integrating full PPO transition AMP reward training."
+
+PHASE1-AMP-REPLAY-NORMALIZER-CHECKPOINT:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 AMP replay, normalizer, and checkpoint requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Minibatch 3 B5, B6, B12"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "amp/replay_buffer.py"
+    - "amp/normalizer.py"
+    - "amp/checkpoint.py"
+    - "tests/test_amp_replay_buffer.py"
+    - "tests/test_amp_normalizer.py"
+    - "tests/test_amp_checkpoint.py"
+  adaptation:
+    original: "Replay buffer and normalizer must be static-shape, reproducible, and checkpointable."
+    project: "Adds circular JAX replay buffer, shared running normalizer, and msgpack/npz checkpoint roundtrip."
+    reason: "AMP resume needs discriminator-related state in addition to PPO state."
+
+PHASE1-LIVE-AMP-PPO-INTEGRATION:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Project Phase 1 Minibatch 4 live AMP PPO integration"
+    authors: "Project implementation"
+    year: 2026
+    section: "amp/live_ppo.py"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "amp/live_ppo.py"
+    - "tools/live_amp_ppo_smoke.py"
+    - "tests/test_amp_live_rollout_features.py"
+    - "tests/test_amp_ppo_reward_integration.py"
+    - "tests/test_amp_live_checkpoint.py"
+  adaptation:
+    original: "AMP reward must enter the PPO reward optimized by Brax PPO, using policy windows from real rollout states."
+    project: "Uses real env qpos/qvel features, updates discriminator, computes stopped-gradient style reward, and updates Brax PPO network params through compute_ppo_loss."
+    reason: "Validates live integration before long training or curriculum work."
+
+PHASE1-CURRICULUM-STATE:
+  type: EXPERIMENTALLY_SELECTED
+  source:
+    title: "Project Phase 1 Minibatch 4 locomotion curriculum"
+    authors: "Project implementation"
+    year: 2026
+    section: "curriculum.py"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "curriculum.py"
+    - "tests/test_curriculum_state.py"
+    - "tests/test_curriculum_promotion.py"
+    - "tests/test_curriculum_demotion.py"
+    - "tools/curriculum_goal_smoke.py"
+  adaptation:
+    original: "Provide per-env JAX curriculum state, promotion/demotion, standing/forward/turning/stop levels."
+    project: "Implements EMA-based promotion/demotion and configurable speed/yaw command ranges."
+    reason: "Natural locomotion skills need staged technical state before long training."
+
+PHASE1-GOAL-LOCOMOTION:
+  type: EXPERIMENTALLY_SELECTED
+  source:
+    title: "Project Phase 1 Minibatch 5 goal locomotion"
+    authors: "Project implementation"
+    year: 2026
+    section: "goal_locomotion.py"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "goal_locomotion.py"
+    - "evaluation/scenarios/phase1_goal_v1.json"
+    - "tests/test_goal_observation_frame.py"
+    - "tests/test_goal_state_machine.py"
+    - "tests/test_connected_targets.py"
+  adaptation:
+    original: "Implement local-frame target observation, approach/brake/orient/dwell/resample state machine, connected targets, and joystick adapter."
+    project: "Adds JAX-safe utilities with reward spike protection on target resample."
+    reason: "Goal-conditioned locomotion needs target/task mechanics before serious training."
+
+PHASE1-PRODUCTION-AMP-PPO:
+  type: ENGINEERING_DEFAULT
+  source:
+    title: "Final Phase 1 production integration requirements"
+    authors: "Project instructions"
+    year: 2026
+    section: "Parts A and Q"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "amp/production.py"
+    - "train.py"
+  adaptation:
+    original: "Use one authoritative trainer with real AMP windows, discriminator-before-PPO update order, stopped reward, and full resume state."
+    project: "Implements vectorized rollout, normalized AMP scoring, frozen rewards across PPO epochs, and full state checkpoints."
+    reason: "Prevents AMP-labelled presets from silently training with legacy PPO."
+
+PHASE1-GOAL-THRESHOLDS:
+  type: EXPERIMENTALLY_SELECTED
+  source:
+    title: "Final Phase 1 goal engineering defaults"
+    authors: "Project instructions"
+    year: 2026
+    section: "C7"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "goal_locomotion.py"
+    - "biomechanics_env.py"
+  adaptation:
+    original: "Use approximately 0.35 m radius, 0.15 m/s speed tolerance, 15 degree yaw tolerance, and fixed 1.5 second dwell."
+    project: "Makes all thresholds configurable while deriving 75 dwell steps from 0.02 second control time."
+    reason: "Initial values require GPU evaluation and must not be presented as literature values."
+
+PHASE1-CALIBRATED-SPEED-BANDS:
+  type: MODEL_CALIBRATED
+  source:
+    title: "Calibrated initial CMU AMP subset"
+    authors: "Project motion pipeline"
+    year: 2026
+    section: "motion validation reports"
+    equation: "N/A"
+    url: "N/A"
+  used_in:
+    - "curriculum.py"
+    - "configs/phase1/"
+  adaptation:
+    original: "Initial expert clips walk at approximately 0.4-0.53 m/s."
+    project: "Default curriculum bands remain near that range; higher bands are explicit experimental extrapolation."
+    reason: "Avoids claiming the current prior directly supports natural 2 m/s walking."

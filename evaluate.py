@@ -43,6 +43,8 @@ from config import (
     KEY_W,
     expand_reference_gait_files,
 )
+from phase1_termination import termination_reason_name
+from phase1_profiling import actual_physics_backend
 
 
 class JoystickController:
@@ -414,8 +416,16 @@ def print_done_reason(state) -> None:
     """Objasni zasto je biomechanics epizoda resetovana."""
     qpos_z = float(np.asarray(state.data.qpos[2]))
     torso_up = get_torso_up(state)
+    reason_code = 0
+    if "termination_reason" in state.info:
+        reason_code = int(np.asarray(state.info["termination_reason"]))
+    terminated = bool(np.asarray(state.info.get("terminated", state.done)))
+    truncated = bool(np.asarray(state.info.get("truncated", False)))
     print(
         "episode done, resetting | "
+        f"reason={termination_reason_name(reason_code)} "
+        f"terminated={int(terminated)} "
+        f"truncated={int(truncated)} "
         f"z={qpos_z:.3f} "
         f"torso_up={torso_up:.3f}",
         flush=True,
@@ -516,6 +526,11 @@ def main():
         default=None,
     )
     parser.add_argument(
+        "--physics-backend",
+        choices=["mjx_jax", "mjx_warp"],
+        default=None,
+    )
+    parser.add_argument(
         "--command-profile",
         choices=[
             "auto",
@@ -585,6 +600,16 @@ def main():
         "playground_impl",
         "jax",
     )
+    saved_physics_backend = run_env_value(run_config, "physics_backend", None)
+    physics_backend = args.physics_backend or saved_physics_backend or (
+        "mjx_warp" if playground_impl == "warp" else "mjx_jax"
+    )
+    expected_impl = "warp" if physics_backend == "mjx_warp" else "jax"
+    if args.playground_impl is not None and playground_impl != expected_impl:
+        raise ValueError(
+            "--physics-backend and --playground-impl request different backends."
+        )
+    playground_impl = expected_impl
     action_smoothing = (
         args.action_smoothing
         if args.action_smoothing is not None
@@ -644,6 +669,7 @@ def main():
         "eval config | "
         f"env_version={env_version} | "
         f"playground_impl={playground_impl} | "
+        f"requested_physics_backend={physics_backend} | "
         f"command_profile={command_profile} | "
         f"command_x={command_x} | "
         f"init_qpos_file={init_qpos_file} | "
@@ -663,6 +689,7 @@ def main():
     env_config = EnvConfig(
         env_version=env_version,
         playground_impl=playground_impl,
+        physics_backend=physics_backend,
         command_profile=command_profile,
         reference_gait=reference_gait,
         reference_gait_file=reference_gait_file,
@@ -676,6 +703,12 @@ def main():
         accurate_physics=accurate_physics,
     )
     env = make_environment(env_config)
+    backend = actual_physics_backend(env.mjx_model)
+    print(f"actual_physics_backend={backend}", flush=True)
+    if backend != physics_backend:
+        raise RuntimeError(
+            f"requested backend {physics_backend}, but model uses {backend}"
+        )
     validate_action_compatibility(args.checkpoint, env.action_size)
     policy = load_ppo_policy(args.checkpoint, deterministic=not args.stochastic)
 

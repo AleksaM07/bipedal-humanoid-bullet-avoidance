@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "experiment_id": "phase1_staged_training_v1",
+  "physics_backend": "mjx_jax",
+  "seeds": [7, 17, 27],
+  "stages": {
+    "amp_bootstrap": {
+      "preset": "phase1_amp_bootstrap_v16",
+      "timesteps": 10000000,
+      "promotion": "finite AMP/PPO metrics, stable survival, slow-walk tracking and style review"
+    },
+    "locomotion_curriculum": {
+      "preset": "phase1_locomotion_curriculum_v16",
+      "timesteps": 20000000,
+      "promotion": "standing, slow, normal, turning and stop levels pass per-env EMA criteria"
+    },
+    "goal_front": {
+      "preset": "phase1_goal_locomotion_v16",
+      "timesteps": 30000000,
+      "extra_args": ["--goal-start-level", "0"],
+      "promotion": ">=90% short/front success in evaluation; 1.5 s dwell verified"
+    },
+    "goal_full": {
+      "preset": "phase1_goal_locomotion_v16",
+      "timesteps": 50000000,
+      "extra_args": ["--goal-start-level", "2"],
+      "promotion": ">=80% aggregate direction success with lateral/behind and connected goals"
+    }
+  }
+}

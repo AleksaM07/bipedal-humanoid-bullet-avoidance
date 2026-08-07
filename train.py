@@ -3,6 +3,7 @@ import contextlib
 import functools
 import json
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -32,16 +33,43 @@ from config import (
     default_biomechanics_ppo_config,
     expand_reference_gait_files,
 )
+from phase1_termination import TERMINATION_REASON, TERMINATION_REASON_NAMES
+from phase1_manifest import (
+    make_run_manifest,
+    update_manifest_status,
+    validate_resume_compatibility,
+    write_run_manifest,
+)
+from phase1_backends import (
+    backend_dependency_report,
+    resolve_warp_capacities,
+    select_data,
+)
+from phase1_presets import available_presets, get_preset, preset_paths
 
 
 @contextmanager
 def logged_stage(name: str):
     """Loguje pocetak, kraj i trajanje jedne faze."""
     start_time = time.perf_counter()
+    stop = threading.Event()
     logger.info("stage start | {}", name)
+
+    def heartbeat() -> None:
+        while not stop.wait(30.0):
+            logger.info(
+                "stage heartbeat | stage={} | elapsed={:.1f}s | still_running=true",
+                name,
+                time.perf_counter() - start_time,
+            )
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
     try: #stte masina
         yield
     finally:
+        stop.set()
+        thread.join(timeout=1.0)
         duration = time.perf_counter() - start_time
         logger.info("stage done | {} | {:.2f}s", name, duration)
 
@@ -69,6 +97,11 @@ class TrainingProgressLogger:
             value = metrics.get(key)
             if value is not None:
                 diagnostics.append(f"{label}={float(value):.3f}")
+        for reason_name in TERMINATION_REASON_NAMES.values():
+            key = f"eval/episode_termination/{reason_name}"
+            value = metrics.get(key)
+            if value is not None:
+                diagnostics.append(f"term_{reason_name}={float(value):.3f}")
 
         logger.info(
             "eval | step={} | reward={} | episode_length={}{}",
@@ -279,7 +312,10 @@ def resolve_resume_checkpoint_path(path: str | Path | None) -> Path | None:
 
 def is_checkpoint_dir(path: Path) -> bool:
     """Brax/Orbax checkpoint dirs contain a network config metadata file."""
-    return path.is_dir() and (path / "ppo_network_config.json").exists()
+    return path.is_dir() and (
+        (path / "ppo_network_config.json").exists()
+        or (path / "phase1_metadata.json").exists()
+    )
 
 
 def latest_checkpoint_dir(checkpoint_root: Path) -> Path:
@@ -373,6 +409,27 @@ def make_network_factory(rl_config):
     )
 
 
+def backend_runtime_config(
+    env_config: EnvConfig,
+    num_envs: int,
+) -> dict[str, object]:
+    """Resolve backend settings recorded in run and checkpoint metadata."""
+    data: dict[str, object] = {
+        "physics_backend": env_config.physics_backend,
+        "impl": env_config.playground_impl,
+        "physics_autodiff_used": False,
+    }
+    if env_config.physics_backend == "mjx_warp":
+        plan = resolve_warp_capacities(
+            num_worlds=num_envs,
+            warp_naconmax=env_config.warp_naconmax,
+            warp_njmax=env_config.warp_njmax,
+        )
+        data.update(plan.to_dict())
+        data["graph_mode"] = env_config.warp_graph_mode
+    return data
+
+
 def save_run_config(
     run_dir: Path,
     env_config: EnvConfig,
@@ -388,6 +445,10 @@ def save_run_config(
         "env": env_config.__dict__,
         "train": train_config.__dict__,
         "brax_ppo": serializable_rl_config,
+        "physics_backend_runtime": backend_runtime_config(
+            env_config,
+            int(rl_config.num_envs),
+        ),
     }
     (run_dir / "config.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
@@ -401,6 +462,99 @@ def make_json_safe(value):
     if callable(value):
         return f"{value.__module__}.{value.__name__}"
     return value
+
+
+def cli_flag_present(flag: str, argv: list[str]) -> bool:
+    """Return whether a CLI flag was explicitly provided."""
+    return any(arg == flag or arg.startswith(f"{flag}=") for arg in argv)
+
+
+def apply_preset_args(args: argparse.Namespace, argv: list[str]) -> None:
+    """Apply preset defaults while preserving explicit CLI overrides."""
+    if args.preset is None:
+        return
+    try:
+        preset = get_preset(args.preset)
+    except NotImplementedError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    env = preset.get("env", {})
+    train_values = preset.get("train", {})
+    mapping = {
+        "physics_backend": (
+            "--physics-backend",
+            env.get("physics_backend"),
+        ),
+        "warp_graph_mode": (
+            "--warp-graph-mode",
+            env.get("warp_graph_mode"),
+        ),
+        "warp_naconmax": ("--warp-naconmax", env.get("warp_naconmax")),
+        "warp_njmax": ("--warp-njmax", env.get("warp_njmax")),
+        "env_version": ("--env-version", env.get("env_version")),
+        "command_profile": ("--command-profile", env.get("command_profile")),
+        "reference_gait": ("--reference-gait", env.get("reference_gait")),
+        "xml_path": ("--xml-path", env.get("xml_path")),
+        "action_smoothing": ("--action-smoothing", env.get("action_smoothing")),
+        "training_mode": ("--training-mode", train_values.get("training_mode")),
+        "amp_dataset": ("--amp-dataset", train_values.get("amp_dataset")),
+        "curriculum_start_level": (
+            "--curriculum-start-level",
+            env.get("curriculum_start_level"),
+        ),
+        "goal_start_level": ("--goal-start-level", env.get("goal_start_level")),
+        "num_envs": ("--num-envs", train_values.get("num_envs")),
+        "num_eval_envs": ("--num-eval-envs", train_values.get("num_eval_envs")),
+        "batch_size": ("--batch-size", train_values.get("batch_size")),
+    }
+    for attr, (flag, value) in mapping.items():
+        if attr == "physics_backend" and cli_flag_present(
+            "--playground-impl",
+            argv,
+        ):
+            continue
+        if value is not None and not cli_flag_present(flag, argv):
+            setattr(args, attr, value)
+
+    if env.get("reference_gait_list") is not None and not cli_flag_present(
+        "--reference-gait-list",
+        argv,
+    ):
+        args.reference_gait_list = preset_paths(env["reference_gait_list"])
+    if env.get("reference_gait_file") is not None and not cli_flag_present(
+        "--reference-gait-file",
+        argv,
+    ):
+        args.reference_gait_file = preset_paths(env["reference_gait_file"])
+    if env.get("legacy_action_prior") and not cli_flag_present(
+        "--legacy-action-prior",
+        argv,
+    ):
+        args.legacy_action_prior = True
+    if env.get("accurate_physics") is True and not cli_flag_present(
+        "--fast-physics",
+        argv,
+    ):
+        args.fast_physics = False
+    if env.get("random_motion_init") and not cli_flag_present(
+        "--no-random-motion-init",
+        argv,
+    ):
+        args.random_motion_init = True
+    if env.get("random_heading_init") and not cli_flag_present(
+        "--no-random-heading-init",
+        argv,
+    ):
+        args.random_heading_init = True
+    if "with_erfi" in train_values and not cli_flag_present("--with-erfi", argv):
+        args.with_erfi = bool(train_values["with_erfi"])
+    if "with_domain_randomization" in train_values and not cli_flag_present(
+        "--with-domain-randomization",
+        argv,
+    ):
+        args.with_domain_randomization = bool(
+            train_values["with_domain_randomization"]
+        )
 
 
 def run_training(
@@ -441,10 +595,80 @@ def run_training(
 
     enable_erfi = not train_config.bare and train_config.with_erfi
     with logged_stage("make_environment"):
-        env = make_environment(env_config, enable_erfi=enable_erfi)
-        eval_env = make_environment(env_config, enable_erfi=False)
+        env = make_environment(
+            env_config,
+            enable_erfi=enable_erfi,
+            num_envs=int(rl_config.num_envs),
+        )
+        eval_env = make_environment(
+            env_config,
+            enable_erfi=False,
+            num_envs=int(rl_config.get("num_eval_envs", 1)),
+        )
+    validate_training_mode(env_config, train_config)
+    if train_config.training_mode != "legacy_ppo":
+        from phase1_profiling import actual_physics_backend, software_hardware_report
+
+        actual_backend = actual_physics_backend(env.mjx_model)
+        logger.info(
+            "physics_backend_requested={} | physics_backend_actual={} | "
+            "mjx_impl={} | num_envs={} | warp_naconmax={} | warp_njmax={}",
+            env_config.physics_backend,
+            actual_backend,
+            env_config.playground_impl,
+            int(rl_config.num_envs),
+            getattr(env._config, "warp_naconmax", None),
+            getattr(env._config, "warp_njmax", None),
+        )
+        logger.info(
+            "phase1 startup hardware/backend | requested_physics_backend={} | "
+            "selected_impl={} | actual_physics_backend={} | "
+            "backend_runtime={} | packages={} | report={}",
+            env_config.physics_backend,
+            env_config.playground_impl,
+            actual_backend,
+            json.dumps(
+                backend_runtime_config(env_config, int(rl_config.num_envs))
+            ),
+            json.dumps(backend_dependency_report()),
+            json.dumps(software_hardware_report(), default=str),
+        )
+        if actual_backend != env_config.physics_backend:
+            raise RuntimeError(
+                "Physics backend verification failed: "
+                f"requested={env_config.physics_backend}, actual={actual_backend}. "
+                "No fallback is permitted."
+            )
+    resolved_config = {
+        "env": env_config.__dict__,
+        "train": train_config.__dict__,
+        "brax_ppo": make_json_safe(rl_config.to_dict()),
+        "physics_backend_runtime": backend_runtime_config(
+            env_config,
+            int(rl_config.num_envs),
+        ),
+    }
+    with logged_stage("env/reset_first_manifest"):
+        run_manifest = make_run_manifest(
+            env=env,
+            env_config=env_config,
+            train_config=train_config,
+            rl_config=rl_config,
+            cli_command=[sys.executable, *sys.argv],
+            checkpoint_parent=restore_checkpoint_path,
+            resolved_config=resolved_config,
+            seed=train_config.seed,
+        )
+    write_run_manifest(run_dir, run_manifest)
+    for warning in validate_resume_compatibility(
+        restore_checkpoint=restore_checkpoint,
+        current_manifest=run_manifest,
+        allow_xml_hash_mismatch=train_config.allow_xml_hash_mismatch,
+    ):
+        logger.warning(warning)
     log_environment_summary(env, label="train env")
     log_eval_environment_summary(eval_env)
+    log_training_mode_summary(env, env_config, train_config, run_dir)
     logger.info(
         "trening start | env={} | impl={} | run_dir={}",
         env_name,
@@ -531,6 +755,18 @@ def run_training(
         with logged_stage("debug_preflight"):
             debug_preflight(env, train_config.seed)
 
+    if train_config.training_mode != "legacy_ppo":
+        return run_phase1_production_training(
+            env=env,
+            env_config=env_config,
+            train_config=train_config,
+            rl_config=rl_config,
+            run_dir=run_dir,
+            checkpoint_dir=checkpoint_dir,
+            restore_checkpoint=restore_checkpoint,
+            run_manifest=run_manifest,
+        )
+
     logger.info("calling ppo.train")
     progress_logger = TrainingProgressLogger()
     save_checkpoint_path = (
@@ -552,6 +788,7 @@ def run_training(
             )
     except Exception:
         logger.exception("trening pukao pre status rename-a")
+        update_manifest_status(run_dir, status="failed", error="training exception")
         close_file_logger()
         failed_dir = mark_run_status(run_dir, "f")
         logger.error("trening pukao | run_dir={}", failed_dir)
@@ -564,12 +801,307 @@ def run_training(
         progress_logger.final_reward,
         progress_logger.best_reward,
     )
+    update_manifest_status(
+        success_dir,
+        status="success",
+        final_reward=progress_logger.final_reward,
+        best_reward=progress_logger.best_reward,
+    )
     logger.info(
         "trening gotov | run_dir={} | checkpoints={} | best_reward={} | best_step={}",
         success_dir,
         checkpoint_dir if train_config.save_checkpoints else None,
         progress_logger.best_reward,
         progress_logger.best_step,
+    )
+    return success_dir
+
+
+def validate_training_mode(
+    env_config: EnvConfig,
+    train_config: TrainConfig,
+) -> None:
+    """Reject contradictory labels before any expensive compilation."""
+    phase1_mode = train_config.training_mode != "legacy_ppo"
+    if phase1_mode != train_config.amp_enabled:
+        raise ValueError(
+            "AMP-labelled modes must set amp_enabled and cannot use legacy PPO."
+        )
+    if env_config.training_mode != train_config.training_mode:
+        raise ValueError("Environment and trainer training_mode must match.")
+    if train_config.training_mode == "phase1_amp_curriculum" and not (
+        train_config.curriculum_enabled and env_config.curriculum_enabled
+    ):
+        raise ValueError("phase1_amp_curriculum requires real env curriculum.")
+    if train_config.training_mode == "phase1_amp_goal" and not (
+        train_config.goal_conditioned and env_config.goal_conditioned
+    ):
+        raise ValueError("phase1_amp_goal requires goal-conditioned env wiring.")
+    if phase1_mode and (
+        train_config.with_erfi or train_config.with_domain_randomization
+    ):
+        raise ValueError("Phase 1 production modes require ERFI=off and DR=off.")
+
+
+def log_training_mode_summary(
+    env: BiomechanicsJoystickEnv,
+    env_config: EnvConfig,
+    train_config: TrainConfig,
+    run_dir: Path,
+) -> None:
+    """Print and persist the exact production behavior and observation layout."""
+    sample = env.reset(jax.random.PRNGKey(train_config.seed))
+    actor_size = int(sample.obs["state"].shape[-1])
+    critic_size = int(sample.obs["privileged_state"].shape[-1])
+    motion_feature_dim = 0
+    if train_config.amp_enabled:
+        from motion.dataset import load_processed_dataset
+
+        motion_feature_dim = int(
+            load_processed_dataset(train_config.amp_dataset).features.shape[-1]
+        )
+    fields = {
+        "training_mode": train_config.training_mode,
+        "amp_enabled": train_config.amp_enabled,
+        "curriculum_enabled": train_config.curriculum_enabled,
+        "goal_conditioned": train_config.goal_conditioned,
+        "actor_obs_size": actor_size,
+        "critic_obs_size": critic_size,
+        "goal_obs_dim": env.goal_obs_dim,
+        "motion_feature_dim": motion_feature_dim,
+        "xml": env.xml_path,
+        "ERFI": train_config.with_erfi,
+        "domain_randomization": train_config.with_domain_randomization,
+    }
+    logger.info(
+        "production mode | {}",
+        " | ".join(f"{key}={value}" for key, value in fields.items()),
+    )
+    layout = {
+        **fields,
+        "actor_shared_fields": env.actor_observation_layout,
+        "critic_shared_fields": "all actor fields",
+        "critic_only_fields": env.critic_only_observation_layout,
+        "goal_actor_fields": [
+            "relative_target_x",
+            "relative_target_y",
+            "distance_to_target",
+            "sin_final_yaw_error",
+            "cos_final_yaw_error",
+        ]
+        if env.goal_obs_dim
+        else [],
+    }
+    (run_dir / "observation_layout.json").write_text(
+        json.dumps(layout, indent=2),
+        encoding="utf-8",
+    )
+    logger.info("actor observation layout | {}", env.actor_observation_layout)
+    logger.info(
+        "critic-only observation layout | {}",
+        env.critic_only_observation_layout,
+    )
+
+
+def run_phase1_production_training(
+    *,
+    env: BiomechanicsJoystickEnv,
+    env_config: EnvConfig,
+    train_config: TrainConfig,
+    rl_config,
+    run_dir: Path,
+    checkpoint_dir: Path,
+    restore_checkpoint: Path | None,
+    run_manifest: dict,
+) -> Path:
+    """Run the authoritative Phase 1 AMP path and finalize run status."""
+    from amp.production import ProductionAMPConfig, train_phase1_amp
+    from amp.types import AMPConfig
+    from motion.dataset import load_processed_dataset
+    from phase1_profiling import (
+        Phase1Profiler,
+        actual_physics_backend,
+        software_hardware_report,
+    )
+
+    profiler = Phase1Profiler(
+        output_dir=PROJECT_ROOT / "artifacts" / "profiling",
+        log=lambda message: logger.info(message),
+        profile_training=train_config.profile_training,
+    )
+    with profiler.stage("motion/load_cached_dataset", update_index=0):
+        dataset = load_processed_dataset(train_config.amp_dataset)
+    profiler.hardware = software_hardware_report()
+    actual_backend = actual_physics_backend(env.mjx_model)
+    profiler.backend = {
+        "requested": env_config.physics_backend,
+        "selected_impl": env_config.playground_impl,
+        "actual": actual_backend,
+        "model_impl": str(getattr(env.mjx_model, "impl", None)),
+        "model_impl_type": type(getattr(env.mjx_model, "_impl", None)).__name__,
+        "runtime": backend_runtime_config(env_config, int(rl_config.num_envs)),
+    }
+    if actual_backend != env_config.physics_backend:
+        raise RuntimeError(
+            "Physics backend verification failed: "
+            f"requested={env_config.physics_backend}, actual={actual_backend}. "
+            "No fallback is permitted."
+        )
+    amp_batch_size = min(
+        int(rl_config.num_envs * rl_config.unroll_length),
+        8 if train_config.technical_smoke else 1024,
+    )
+    amp_config = AMPConfig(
+        dataset_path=train_config.amp_dataset,
+        feature_config_path=train_config.amp_feature_config,
+        expert_batch_size=amp_batch_size,
+        policy_batch_size=amp_batch_size,
+        replay_capacity=64 if train_config.technical_smoke else 65_536,
+        style_reward_weight=train_config.amp_style_reward_weight,
+    )
+    production_config = ProductionAMPConfig(
+        amp=amp_config,
+        rollout_length=int(rl_config.unroll_length),
+        ppo_learning_rate=float(rl_config.learning_rate),
+        entropy_cost=float(rl_config.entropy_cost),
+        discounting=float(rl_config.discounting),
+        gae_lambda=float(rl_config.gae_lambda),
+        clipping_epsilon=float(rl_config.clipping_epsilon),
+        vf_loss_coefficient=float(rl_config.get("vf_loss_coefficient", 0.5)),
+        reward_scaling=float(rl_config.reward_scaling),
+        max_grad_norm=float(rl_config.max_grad_norm),
+        ppo_epochs=int(rl_config.num_updates_per_batch),
+        num_minibatches=int(rl_config.num_minibatches),
+    )
+    profiler.config = {
+        "training_mode": train_config.training_mode,
+        "num_envs": int(rl_config.num_envs),
+        "episode_length": int(rl_config.episode_length),
+        "unroll_length": int(rl_config.unroll_length),
+        "num_minibatches": int(rl_config.num_minibatches),
+        "updates_per_batch": int(rl_config.num_updates_per_batch),
+        "batch_size": int(rl_config.batch_size),
+        "amp_window_length": amp_config.window_length,
+        "amp_expert_batch": amp_config.expert_batch_size,
+        "amp_policy_batch": amp_config.policy_batch_size,
+        "amp_replay_capacity": amp_config.replay_capacity,
+        "technical_smoke": train_config.technical_smoke,
+    }
+    profiler.observations.update(
+        {
+            "physics_autodiff_used": False,
+            "physics_autodiff_evidence": (
+                "PPO value_and_grad receives a frozen Transition and "
+                "differentiates only PPONetworkParams."
+            ),
+            "env_step_compile_mode": (
+                "compiled once inside the lax.scan rollout kernel; no duplicate "
+                "standalone env_step compile"
+            ),
+            "full_dataset_embedded_as_xla_constant": False,
+            "motion_dataset_argument_mode": "device-resident dynamic kernel arguments",
+            "replay_shape_dynamic": False,
+            "curriculum_goal_shape_dynamic": False,
+            "warp_graph_mode": (
+                env_config.warp_graph_mode
+                if actual_backend == "mjx_warp"
+                else None
+            ),
+            "graph_capture_count": "not exposed by installed public API",
+            "graph_recapture_count": "not exposed by installed public API",
+        }
+    )
+    logger.info(
+        "phase1 hardware/backend | report={}",
+        json.dumps(
+            {
+                **profiler.hardware,
+                "physics_backend": profiler.backend,
+                "training": profiler.config,
+            },
+            default=str,
+        ),
+    )
+    wrapped_env = wrap_biomechanics_training(
+        env,
+        episode_length=int(rl_config.episode_length),
+        action_repeat=int(rl_config.action_repeat),
+    )
+    manifest_section = dataset.metadata.get("manifest", {})
+    checkpoint_metadata = {
+        "training_mode": train_config.training_mode,
+        "motion_manifest_hash": manifest_section.get("manifest_sha256"),
+        "feature_config_hash": manifest_section.get("feature_config", {}).get(
+            "sha256"
+        ),
+        "xml_hash": run_manifest["xml_sha256"],
+        "resolved_config_hash": run_manifest["resolved_config_sha256"],
+        "actor_observation_size": run_manifest["actor_observation_size"],
+        "critic_observation_size": run_manifest["critic_observation_size"],
+        "action_size": run_manifest["action_size"],
+        "physics_backend": actual_backend,
+        "requested_physics_backend": env_config.physics_backend,
+        "physics_backend_runtime": backend_runtime_config(
+            env_config,
+            int(rl_config.num_envs),
+        ),
+    }
+    run_manifest.update(checkpoint_metadata)
+    write_run_manifest(run_dir, run_manifest)
+
+    def progress(step: int, metrics: dict[str, float]) -> None:
+        logger.info(
+            "phase1 update | transitions={} | reward={} | style={} | "
+            "transitions_per_second={}",
+            step,
+            metrics.get("reward/frozen_total_mean"),
+            metrics.get("reward/style_mean"),
+            metrics.get("throughput/transitions_per_second"),
+        )
+
+    logger.info("calling authoritative Phase 1 AMP/PPO trainer")
+    try:
+        with logged_stage("phase1_amp.train"):
+            _, final_metrics, final_checkpoint = train_phase1_amp(
+                env=env,
+                wrapped_env=wrapped_env,
+                dataset=dataset,
+                num_envs=int(rl_config.num_envs),
+                num_timesteps=int(rl_config.num_timesteps),
+                config=production_config,
+                network_config=dict(rl_config.network_factory),
+                seed=train_config.seed,
+                checkpoint_dir=checkpoint_dir
+                if train_config.save_checkpoints
+                else None,
+                checkpoint_metadata=checkpoint_metadata,
+                metrics_path=run_dir / "training_metrics.jsonl",
+                restore_checkpoint=restore_checkpoint,
+                progress_fn=progress,
+                checkpoint_interval_updates=None,
+                profiler=profiler,
+            )
+    except Exception:
+        profiler.finish({"status": "failed"})
+        logger.exception("Phase 1 production training failed")
+        update_manifest_status(run_dir, status="failed", error="training exception")
+        close_file_logger()
+        failed_dir = mark_run_status(run_dir, "f")
+        raise
+    profiler.finish({"status": "success", **final_metrics})
+    final_reward = final_metrics.get("reward/frozen_total_mean")
+    close_file_logger()
+    success_dir = mark_run_status(run_dir, "s", final_reward, final_reward)
+    update_manifest_status(
+        success_dir,
+        status="success",
+        final_reward=final_reward,
+        best_reward=final_reward,
+    )
+    logger.info(
+        "Phase 1 production training complete | run_dir={} | checkpoint={}",
+        success_dir,
+        final_checkpoint,
     )
     return success_dir
 
@@ -602,6 +1134,10 @@ class BiomechanicsVmapWrapper(playground_wrapper.Wrapper):
 
     def reset(self, rng: jax.Array) -> mjx_env.State:
         state = jax.vmap(self.env.reset)(rng)
+        state.info["warp_world_id"] = jnp.arange(
+            rng.shape[0],
+            dtype=jnp.int32,
+        )
         return _with_erfi50_split(state)
 
     def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
@@ -677,6 +1213,10 @@ class PerEpisodeDomainRandomizationVmapWrapper(playground_wrapper.Wrapper):
             return state
 
         state = jax.vmap(reset_one)(rng)
+        state.info["warp_world_id"] = jnp.arange(
+            rng.shape[0],
+            dtype=jnp.int32,
+        )
         return _with_erfi50_split(state)
 
     def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
@@ -698,6 +1238,11 @@ class ConditionalAutoResetWrapper(playground_wrapper.Wrapper):
     def __init__(self, env) -> None:
         super().__init__(env)
         self._info_key = "AutoResetWrapper"
+        self._physics_backend = getattr(
+            env.unwrapped,
+            "_physics_backend",
+            "mjx_jax",
+        )
 
     def _key(self, name: str) -> str:
         return f"{self._info_key}_{name}"
@@ -726,6 +1271,64 @@ class ConditionalAutoResetWrapper(playground_wrapper.Wrapper):
 
         state = state.replace(done=jnp.zeros_like(state.done))
         stepped_state = self.env.step(state, action)
+        truncation = stepped_state.info.get(
+            "truncation",
+            jnp.zeros_like(stepped_state.done),
+        )
+        timeout = truncation.astype(bool)
+        terminated = stepped_state.done.astype(bool) & ~timeout
+        termination_reason = stepped_state.info.get(
+            "termination_reason",
+            jnp.zeros_like(stepped_state.done, dtype=jnp.int32),
+        )
+        termination_reason = jnp.where(
+            timeout,
+            TERMINATION_REASON.TIMEOUT,
+            termination_reason,
+        )
+        stepped_state.info["terminated"] = terminated
+        stepped_state.info["truncated"] = timeout
+        stepped_state.info["termination_reason"] = termination_reason
+        metrics = dict(stepped_state.metrics)
+        metrics["terminated"] = terminated.astype(stepped_state.reward.dtype)
+        metrics["truncated"] = timeout.astype(stepped_state.reward.dtype)
+        metrics["termination_reason"] = termination_reason.astype(
+            stepped_state.reward.dtype
+        )
+        for reason_code, reason_name in TERMINATION_REASON_NAMES.items():
+            metrics[f"termination/{reason_name}"] = (
+                (termination_reason == reason_code) & stepped_state.done.astype(bool)
+            ).astype(stepped_state.reward.dtype)
+        if "episode_metrics" in stepped_state.info:
+            episode_metrics = dict(stepped_state.info["episode_metrics"])
+            timeout_value = timeout.astype(stepped_state.reward.dtype)
+            episode_metrics["termination/timeout"] = (
+                episode_metrics.get(
+                    "termination/timeout",
+                    jnp.zeros_like(timeout_value),
+                )
+                + timeout_value
+            )
+            episode_metrics["truncated"] = (
+                episode_metrics.get("truncated", jnp.zeros_like(timeout_value))
+                + timeout_value
+            )
+            stepped_state.info["episode_metrics"] = episode_metrics
+        stepped_state = stepped_state.replace(metrics=metrics)
+
+        if self._physics_backend == "mjx_warp":
+            next_info = dict(stepped_state.info)
+            done_count_key = self._key("done_count")
+            next_info[done_count_key] = (
+                state.info[done_count_key] + stepped_state.done.astype(int)
+            )
+            next_info[self._key("rng")] = reset_rng
+            if "steps" in stepped_state.info:
+                next_info["steps"] = stepped_state.info["steps"]
+            preserve_info_key = self._key("preserve_info")
+            if preserve_info_key in stepped_state.info:
+                next_info[preserve_info_key] = stepped_state.info[preserve_info_key]
+            return stepped_state.replace(info=next_info)
 
         reset_state = jax.lax.cond(
             jnp.any(stepped_state.done),
@@ -736,6 +1339,13 @@ class ConditionalAutoResetWrapper(playground_wrapper.Wrapper):
 
         def where_done(reset_value, step_value):
             done = stepped_state.done
+            if isinstance(step_value, mjx.Data):
+                return select_data(
+                    step_value,
+                    done,
+                    reset_value,
+                    self._physics_backend,
+                )
             if done.shape and done.shape[0] != reset_value.shape[0]:
                 return step_value
             if done.shape:
@@ -745,13 +1355,37 @@ class ConditionalAutoResetWrapper(playground_wrapper.Wrapper):
                 )
             return jnp.where(done, reset_value, step_value)
 
-        data = jax.tree.map(where_done, reset_state.data, stepped_state.data)
+        data = select_data(
+            stepped_state.data,
+            stepped_state.done,
+            reset_state.data,
+            self._physics_backend,
+        )
         obs = jax.tree.map(where_done, reset_state.obs, stepped_state.obs)
         next_info = jax.tree.map(
             where_done,
             reset_state.info,
             stepped_state.info,
+            is_leaf=lambda value: isinstance(value, mjx.Data),
         )
+
+        # Curriculum is training progress, not physical episode state. Preserve
+        # it across fall/timeout resets while goal targets and counters reset.
+        curriculum_keys = (
+            "curriculum_level",
+            "curriculum_success_ema",
+            "curriculum_episodes_at_level",
+            "curriculum_success_count",
+            "curriculum_failure_count",
+            "curriculum_promotion_count",
+            "curriculum_demotion_count",
+        )
+        for key in curriculum_keys:
+            if key in next_info and key in stepped_state.info:
+                next_info[key] = where_done(
+                    stepped_state.info[key],
+                    next_info[key],
+                )
 
         done_count_key = self._key("done_count")
         next_info[done_count_key] = stepped_state.info[done_count_key]
@@ -822,6 +1456,19 @@ def log_environment_summary(env, label: str = "env") -> None:
         getattr(env._config, "init_qpos_file", None),
         getattr(env, "xml_path", None),
     )
+    if getattr(env, "_physics_backend", "mjx_jax") == "mjx_warp":
+        logger.info(
+            "{} MJX-Warp | graph_mode={} | num_worlds={} | "
+            "naconmax_total={} | naconmax_source={} | njmax_per_world={} | "
+            "njmax_source={} | physics_autodiff_used=false",
+            label,
+            getattr(env._config, "warp_graph_mode", None),
+            getattr(env._config, "warp_num_worlds", None),
+            getattr(env._config, "warp_naconmax", None),
+            getattr(env._config, "warp_naconmax_source", None),
+            getattr(env._config, "warp_njmax", None),
+            getattr(env._config, "warp_njmax_source", None),
+        )
 
 
 def log_eval_environment_summary(env) -> None:
@@ -929,17 +1576,82 @@ def sanitize_run_tag(run_tag: str) -> str:
     return cleaned[:40]
 
 
-def make_environment(env_config: EnvConfig, enable_erfi: bool = True):
+def apply_technical_smoke_args(args: argparse.Namespace) -> None:
+    """Override workload only for one genuine production update."""
+    if not args.technical_smoke:
+        return
+    args.num_envs = 4
+    args.unroll_length = 2
+    args.num_minibatches = 1
+    args.updates_per_batch = 1
+    args.batch_size = 4
+    args.timesteps = 8
+    args.num_evals = 0
+    args.episode_length = 20
+
+
+def resolve_physics_backend(
+    physics_backend: str | None,
+    playground_impl: str | None,
+) -> tuple[str, str]:
+    """Resolve explicit/new and compatibility/old backend flags."""
+    if physics_backend is not None and playground_impl is not None:
+        expected_impl = "jax" if physics_backend == "mjx_jax" else "warp"
+        if playground_impl != expected_impl:
+            raise ValueError(
+                "--physics-backend and --playground-impl request different backends."
+            )
+    resolved_backend = physics_backend or (
+        "mjx_warp" if playground_impl == "warp" else "mjx_jax"
+    )
+    resolved_impl = "warp" if resolved_backend == "mjx_warp" else "jax"
+    return resolved_backend, resolved_impl
+
+
+def make_environment(
+    env_config: EnvConfig,
+    enable_erfi: bool = True,
+    num_envs: int = 1,
+):
     """Napravi biomehanicki joystick env."""
     config_overrides = {
         "impl": env_config.playground_impl,
+        "physics_backend": env_config.physics_backend,
+        "warp_graph_mode": env_config.warp_graph_mode,
         "enable_erfi": enable_erfi,
         "command_profile": env_config.command_profile,
         "reference_gait": env_config.reference_gait,
         "reference_target_observation": env_config.reference_target_observation,
         "action_smoothing": env_config.action_smoothing,
         "legacy_action_prior": env_config.legacy_action_prior,
+        "training_mode": env_config.training_mode,
+        "curriculum_enabled": env_config.curriculum_enabled,
+        "curriculum_start_level": env_config.curriculum_start_level,
+        "goal_conditioned": env_config.goal_conditioned,
+        "goal_start_level": env_config.goal_start_level,
+        "goal_include_phase": env_config.goal_include_phase,
+        "goal_target_radius": env_config.goal_target_radius,
+        "goal_brake_radius": env_config.goal_brake_radius,
+        "goal_speed_tolerance": env_config.goal_speed_tolerance,
+        "goal_yaw_tolerance_rad": env_config.goal_yaw_tolerance_rad,
+        "goal_dwell_time_seconds": env_config.goal_dwell_time_seconds,
+        "random_motion_init": env_config.random_motion_init,
+        "motion_init_dataset": env_config.motion_init_dataset,
+        "motion_init_probability": env_config.motion_init_probability,
+        "random_heading_init": env_config.random_heading_init,
+        "state_perturbation_scale": env_config.state_perturbation_scale,
     }
+    if env_config.physics_backend == "mjx_warp":
+        plan = resolve_warp_capacities(
+            num_worlds=num_envs,
+            warp_naconmax=env_config.warp_naconmax,
+            warp_njmax=env_config.warp_njmax,
+        )
+        config_overrides["warp_naconmax"] = plan.naconmax
+        config_overrides["warp_njmax"] = plan.njmax
+        config_overrides["warp_num_worlds"] = plan.num_worlds
+        config_overrides["warp_naconmax_source"] = plan.naconmax_source
+        config_overrides["warp_njmax_source"] = plan.njmax_source
     if env_config.xml_path is not None:
         config_overrides["xml_path"] = env_config.xml_path
     if env_config.reference_gait_file is not None:
@@ -959,6 +1671,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="MuJoCo Playground/Brax PPO trening."
     )
+    parser.add_argument("--preset", choices=available_presets(), default=None)
+    parser.add_argument(
+        "--training-mode",
+        choices=[
+            "legacy_ppo",
+            "phase1_amp_ppo",
+            "phase1_amp_curriculum",
+            "phase1_amp_goal",
+        ],
+        default="legacy_ppo",
+    )
+    parser.add_argument(
+        "--amp-dataset",
+        default="artifacts/motion/cmu_walk_amp_initial_v1/processed_dataset.npz",
+    )
+    parser.add_argument("--curriculum-start-level", type=int, default=0)
+    parser.add_argument("--goal-start-level", type=int, default=0)
+    parser.add_argument("--no-random-motion-init", dest="random_motion_init", action="store_false")
+    parser.add_argument("--no-random-heading-init", dest="random_heading_init", action="store_false")
+    parser.set_defaults(random_motion_init=False, random_heading_init=False)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--device", choices=["gpu", "cpu"], default="gpu")
     parser.add_argument("--allow-cpu", action="store_true")
@@ -970,7 +1702,38 @@ def main() -> None:
     parser.add_argument(
         "--playground-impl",
         choices=["jax", "warp"],
-        default="jax",
+        default=None,
+        help="Deprecated alias for --physics-backend.",
+    )
+    parser.add_argument(
+        "--physics-backend",
+        choices=["mjx_jax", "mjx_warp"],
+        default=None,
+        help="Explicit MuJoCo physics implementation; never silently falls back.",
+    )
+    parser.add_argument(
+        "--warp-naconmax",
+        type=int,
+        default=None,
+        help=(
+            "MJX-Warp total contact capacity across all environments. "
+            "Default: 8 * num_envs (engineering default)."
+        ),
+    )
+    parser.add_argument(
+        "--warp-njmax",
+        type=int,
+        default=None,
+        help=(
+            "MJX-Warp constraint capacity per environment. "
+            "Default: 64 (engineering default)."
+        ),
+    )
+    parser.add_argument(
+        "--warp-graph-mode",
+        choices=["warp", "warp_staged", "warp_staged_ex"],
+        default="warp",
+        help="MJX-Warp graph mode; staged modes are explicit opt-in experiments.",
     )
     parser.add_argument(
         "--command-profile",
@@ -1056,7 +1819,25 @@ def main() -> None:
     parser.add_argument("--num-evals", type=int, default=None)
     parser.add_argument("--episode-length", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--unroll-length", type=int, default=None)
+    parser.add_argument("--num-minibatches", type=int, default=None)
+    parser.add_argument("--updates-per-batch", type=int, default=None)
     parser.add_argument("--learning-rate", type=float, default=None)
+    parser.add_argument(
+        "--technical-smoke",
+        action="store_true",
+        help="Run one genuine tiny production MJX -> AMP -> PPO update.",
+    )
+    parser.add_argument(
+        "--profile-training",
+        action="store_true",
+        help="Synchronize major stages for accurate Phase 1 timings.",
+    )
+    parser.add_argument(
+        "--log-jax-compiles",
+        action="store_true",
+        help="Enable verbose JAX compile logging in addition to kernel counters.",
+    )
     parser.add_argument(
         "--debug-run",
         action="store_true",
@@ -1108,6 +1889,15 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--allow-xml-hash-mismatch",
+        action="store_true",
+        help=(
+            "Allow resume when run_manifest XML hashes differ but dimensions "
+            "match. Without this flag, new-manifest resumes reject XML hash "
+            "mismatches."
+        ),
+    )
+    parser.add_argument(
         "--run-tag",
         type=str,
         default=None,
@@ -1123,13 +1913,30 @@ def main() -> None:
     )
     parser.add_argument("--out", type=Path, default=RUNS_DIR)
     args = parser.parse_args()
+    apply_preset_args(args, sys.argv[1:])
+
+    apply_technical_smoke_args(args)
 
     device = choose_device(args.device, args.allow_cpu)
     jax.config.update("jax_default_device", device)
+    if args.log_jax_compiles:
+        jax.config.update("jax_log_compiles", True)
+
+    try:
+        physics_backend, playground_impl = resolve_physics_backend(
+            args.physics_backend,
+            args.playground_impl,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
     env_config = EnvConfig(
         env_version=args.env_version,
-        playground_impl=args.playground_impl,
+        playground_impl=playground_impl,
+        physics_backend=physics_backend,
+        warp_naconmax=args.warp_naconmax,
+        warp_njmax=args.warp_njmax,
+        warp_graph_mode=args.warp_graph_mode,
         command_profile=args.command_profile,
         reference_gait=args.reference_gait,
         reference_gait_file=expand_reference_gait_files(
@@ -1144,6 +1951,17 @@ def main() -> None:
             str(args.init_qpos_file) if args.init_qpos_file is not None else None
         ),
         accurate_physics=not args.fast_physics,
+        training_mode=args.training_mode,
+        curriculum_enabled=args.training_mode in {
+            "phase1_amp_curriculum",
+            "phase1_amp_goal",
+        },
+        curriculum_start_level=args.curriculum_start_level,
+        goal_conditioned=args.training_mode == "phase1_amp_goal",
+        goal_start_level=args.goal_start_level,
+        random_motion_init=args.random_motion_init,
+        motion_init_dataset=args.amp_dataset,
+        random_heading_init=args.random_heading_init,
     )
     debug_defaults = debug_run_defaults(args.debug_run)
     train_config = TrainConfig(
@@ -1155,24 +1973,42 @@ def main() -> None:
         num_envs=args.num_envs or debug_defaults.get("num_envs"),
         num_eval_envs=args.num_eval_envs,
         episode_length=args.episode_length or debug_defaults.get("episode_length"),
-        unroll_length=debug_defaults.get("unroll_length"),
+        unroll_length=args.unroll_length
+        if args.unroll_length is not None
+        else debug_defaults.get("unroll_length"),
         batch_size=args.batch_size or debug_defaults.get("batch_size"),
-        num_minibatches=debug_defaults.get("num_minibatches"),
-        num_updates_per_batch=debug_defaults.get("num_updates_per_batch"),
+        num_minibatches=args.num_minibatches
+        if args.num_minibatches is not None
+        else debug_defaults.get("num_minibatches"),
+        num_updates_per_batch=args.updates_per_batch
+        if args.updates_per_batch is not None
+        else debug_defaults.get("num_updates_per_batch"),
         learning_rate=args.learning_rate,
         with_erfi=args.with_erfi,
         with_domain_randomization=(
             args.with_domain_randomization
             and not debug_defaults.get("no_domain_randomization", False)
         ),
-        save_checkpoints=not args.no_checkpoints,
+        save_checkpoints=not args.no_checkpoints and not args.technical_smoke,
         checkpoint_out=(
             str(args.checkpoint_out) if args.checkpoint_out is not None else None
         ),
         resume_from=str(args.resume_from) if args.resume_from is not None else None,
+        allow_xml_hash_mismatch=args.allow_xml_hash_mismatch,
         run_tag=args.run_tag,
         debug_run=args.debug_run,
         bare=args.bare,
+        training_mode=args.training_mode,
+        amp_enabled=args.training_mode != "legacy_ppo",
+        curriculum_enabled=args.training_mode in {
+            "phase1_amp_curriculum",
+            "phase1_amp_goal",
+        },
+        goal_conditioned=args.training_mode == "phase1_amp_goal",
+        amp_dataset=args.amp_dataset,
+        technical_smoke=args.technical_smoke,
+        profile_training=args.profile_training,
+        log_jax_compiles=args.log_jax_compiles,
     )
     run_training(env_config, train_config, args.out)
 

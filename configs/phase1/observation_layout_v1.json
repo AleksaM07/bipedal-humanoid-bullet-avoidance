@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "model": "generated_models/human_male_180cm_75kg_standard_trainfast_v16.xml",
+  "actor_size": 100,
+  "critic_size": 535,
+  "goal_actor_slice": [9, 14],
+  "goal_actor_fields": [
+    "relative_target_x",
+    "relative_target_y",
+    "distance_to_target",
+    "sin_final_yaw_error",
+    "cos_final_yaw_error"
+  ],
+  "actor_phase_exposed": false,
+  "critic_only_goal_fields": [
+    "global_robot_xy",
+    "global_target_xy",
+    "exact_target_yaw",
+    "goal_phase",
+    "curriculum_level",
+    "dwell_progress"
+  ]
+}
