@@ -201,6 +201,8 @@ def infer_xml_path(checkpoint_path: Path, run_config: dict | None) -> str | None
 def make_environment_from_run_config(
     checkpoint_path: Path,
     run_config: dict,
+    *,
+    physics_backend: str | None = None,
 ) -> BiomechanicsJoystickEnv:
     """Rebuild the saved env config for Phase 1 checkpoint-only inference."""
     allowed = {field.name for field in fields(EnvConfig)}
@@ -211,6 +213,11 @@ def make_environment_from_run_config(
     }
     if "xml_path" not in env_values or env_values["xml_path"] is None:
         env_values["xml_path"] = infer_xml_path(checkpoint_path, run_config)
+    if physics_backend is not None:
+        env_values["physics_backend"] = physics_backend
+        env_values["playground_impl"] = (
+            "warp" if physics_backend == "mjx_warp" else "jax"
+        )
     return make_environment(EnvConfig(**env_values))
 
 
@@ -279,13 +286,19 @@ def is_phase1_checkpoint(checkpoint_path: Path) -> bool:
     return (checkpoint_path / "phase1_metadata.json").exists()
 
 
-def load_ppo_policy(checkpoint_path: Path, deterministic: bool):
+def load_ppo_policy(
+    checkpoint_path: Path,
+    deterministic: bool,
+    *,
+    physics_backend: str | None = None,
+):
     """Ucita Brax PPO checkpoint i rekonstruise inference policy."""
     checkpoint_path = checkpoint_path.resolve()
     if is_phase1_checkpoint(checkpoint_path):
         return load_phase1_ppo_policy(
             checkpoint_path,
             deterministic=deterministic,
+            physics_backend=physics_backend,
         )
     params = checkpoint.load(str(checkpoint_path))
     networks = load_ppo_networks(checkpoint_path)
@@ -335,7 +348,12 @@ def load_ppo_networks(checkpoint_path: Path):
     )
 
 
-def load_phase1_ppo_policy(checkpoint_path: Path, deterministic: bool):
+def load_phase1_ppo_policy(
+    checkpoint_path: Path,
+    deterministic: bool,
+    *,
+    physics_backend: str | None = None,
+):
     """Load the custom Phase 1 msgpack checkpoint bundle for viewer inference."""
     run_config = find_run_config(checkpoint_path)
     if run_config is None:
@@ -346,6 +364,7 @@ def load_phase1_ppo_policy(checkpoint_path: Path, deterministic: bool):
     env = make_environment_from_run_config(
         checkpoint_path=checkpoint_path,
         run_config=run_config,
+        physics_backend=physics_backend,
     )
     sample = env.reset(jax.random.PRNGKey(0))
     saved_network = run_config.get("brax_ppo", {}).get("network_factory", {})
@@ -716,6 +735,9 @@ def main():
     physics_backend = args.physics_backend or saved_physics_backend or (
         "mjx_warp" if playground_impl == "warp" else "mjx_jax"
     )
+    # Warp needs CUDA; CPU eval must use MJX-JAX even if the run was Warp-trained.
+    if args.device == "cpu" and args.physics_backend is None:
+        physics_backend = "mjx_jax"
     expected_impl = "warp" if physics_backend == "mjx_warp" else "jax"
     if args.playground_impl is not None and playground_impl != expected_impl:
         raise ValueError(
@@ -873,7 +895,11 @@ def main():
             f"requested backend {physics_backend}, but model uses {backend}"
         )
     validate_action_compatibility(args.checkpoint, env.action_size)
-    policy = load_ppo_policy(args.checkpoint, deterministic=not args.stochastic)
+    policy = load_ppo_policy(
+        args.checkpoint,
+        deterministic=not args.stochastic,
+        physics_backend=physics_backend,
+    )
 
     rng = jax.random.PRNGKey(args.seed)
     state = env.reset(rng)
