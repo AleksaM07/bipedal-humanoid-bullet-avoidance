@@ -2429,6 +2429,32 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             offset += size
         return layout
 
+    def observation_dim_sizes(self) -> dict[str, int]:
+        """Actor/critic widths from model layout without calling reset/forward.
+
+        Needed so MJX-Warp startup metadata can avoid an eager physics reset
+        that poisons process-global Warp FFI before the first jit(vmap(reset)).
+        """
+        actor_size = int(self.actor_observation_layout[-1]["end"])
+        nbody = int(self._mj_model.nbody)
+        critic_only = (
+            3  # root xyz
+            + 6  # root velocity
+            + nbody * 10  # cinert
+            + nbody * 6  # cvel
+            + nbody * 6  # cfrc_ext
+            + self.action_size  # actuator forces
+            + 6  # foot positions
+            + 2  # foot contacts
+            + self.action_size  # action scale
+        )
+        if self._config.get("goal_conditioned", False):
+            critic_only += 8
+        return {
+            "actor_observation_size": actor_size,
+            "critic_observation_size": actor_size + critic_only,
+        }
+
     @property
     def critic_only_observation_layout(self) -> list[str]:
         fields = [

@@ -648,13 +648,13 @@ def run_training(
             int(rl_config.num_envs),
         ),
     }
-    # Sample resets for manifest/layout must not touch the training env under
-    # MJX-Warp: an eager forward poisons shared contact buffers and the later
-    # jit(vmap(reset)) then leaks int32[naconmax] BatchTracers. Physics smoke
-    # never resets before the compiled batched reset; keep train env pristine.
+    # MJX-Warp FFI is process-global: any eager reset/forward before the first
+    # jit(vmap(train reset)) can leak int32[naconmax] BatchTracers. Physics
+    # smoke never resets first; skip metadata resets on the Warp path.
+    warp_skip_metadata_reset = env_config.physics_backend == "mjx_warp"
     with logged_stage("env/reset_first_manifest"):
         run_manifest = make_run_manifest(
-            env=eval_env,
+            env=env,
             env_config=env_config,
             train_config=train_config,
             rl_config=rl_config,
@@ -662,6 +662,7 @@ def run_training(
             checkpoint_parent=restore_checkpoint_path,
             resolved_config=resolved_config,
             seed=train_config.seed,
+            reset_env=not warp_skip_metadata_reset,
         )
     write_run_manifest(run_dir, run_manifest)
     for warning in validate_resume_compatibility(
@@ -672,7 +673,13 @@ def run_training(
         logger.warning(warning)
     log_environment_summary(env, label="train env")
     log_eval_environment_summary(eval_env)
-    log_training_mode_summary(eval_env, env_config, train_config, run_dir)
+    log_training_mode_summary(
+        env,
+        env_config,
+        train_config,
+        run_dir,
+        reset_env=not warp_skip_metadata_reset,
+    )
     logger.info(
         "trening start | env={} | impl={} | run_dir={}",
         env_name,
@@ -852,11 +859,18 @@ def log_training_mode_summary(
     env_config: EnvConfig,
     train_config: TrainConfig,
     run_dir: Path,
+    *,
+    reset_env: bool = True,
 ) -> None:
     """Print and persist the exact production behavior and observation layout."""
-    sample = env.reset(jax.random.PRNGKey(train_config.seed))
-    actor_size = int(sample.obs["state"].shape[-1])
-    critic_size = int(sample.obs["privileged_state"].shape[-1])
+    if reset_env:
+        sample = env.reset(jax.random.PRNGKey(train_config.seed))
+        actor_size = int(sample.obs["state"].shape[-1])
+        critic_size = int(sample.obs["privileged_state"].shape[-1])
+    else:
+        sizes = env.observation_dim_sizes()
+        actor_size = int(sizes["actor_observation_size"])
+        critic_size = int(sizes["critic_observation_size"])
     motion_feature_dim = 0
     if train_config.amp_enabled:
         from motion.dataset import load_processed_dataset

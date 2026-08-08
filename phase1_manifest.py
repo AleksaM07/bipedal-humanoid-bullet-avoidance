@@ -139,12 +139,17 @@ def make_run_manifest(
     checkpoint_parent: str | None,
     resolved_config: dict[str, Any],
     seed: int,
+    reset_env: bool = True,
 ) -> dict[str, Any]:
     """Build a run manifest from resolved env/config/hardware state."""
     model = env.mj_model
     xml_path = Path(env.xml_path).resolve()
-    sample_state = env.reset(jax.random.PRNGKey(seed))
-    sizes = observation_sizes(sample_state.obs)
+    if reset_env:
+        sample_state = env.reset(jax.random.PRNGKey(seed))
+        sizes = observation_sizes(sample_state.obs)
+    else:
+        # MJX-Warp: avoid eager forward before the first compiled batched reset.
+        sizes = env.observation_dim_sizes()
     gpu = gpu_info()
     manifest = {
         "schema_version": RUN_MANIFEST_SCHEMA_VERSION,

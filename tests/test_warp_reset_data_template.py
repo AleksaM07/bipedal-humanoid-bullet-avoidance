@@ -20,11 +20,15 @@ def _class_method_source(class_name: str, method_name: str) -> str:
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
             for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == method_name:
-                    return ast.get_source_segment(
-                        ENV_PATH.read_text(encoding="utf-8"),
-                        item,
-                    ) or ""
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if item.name == method_name:
+                        return (
+                            ast.get_source_segment(
+                                ENV_PATH.read_text(encoding="utf-8"),
+                                item,
+                            )
+                            or ""
+                        )
     raise AssertionError(f"missing {class_name}.{method_name}")
 
 
@@ -54,27 +58,28 @@ class WarpResetDataTemplateTests(unittest.TestCase):
         self.assertIn("self._reset_data_template.replace", source)
         self.assertNotIn("mjx.make_data(", source)
 
-    def test_production_batched_reset_before_eager_sample_reset(self) -> None:
-        production = (
-            Path(__file__).resolve().parents[1] / "amp" / "production.py"
-        ).read_text(encoding="utf-8")
-        batch_at = production.find('stage("env/reset_batch"')
-        sample_at = production.find("sample = env.reset(sample_key)")
-        self.assertGreater(batch_at, 0)
-        self.assertEqual(sample_at, -1)
-        self.assertIn("_refresh_reset_data_template", production)
-
-    def test_train_path_samples_manifest_on_eval_env(self) -> None:
-        train_source = (
-            Path(__file__).resolve().parents[1] / "train.py"
-        ).read_text(encoding="utf-8")
-        # Manifest/layout sampling must use eval_env so the train env stays
-        # free of eager Warp forwards before jit(vmap(reset)).
-        self.assertIn("make_run_manifest(\n            env=eval_env,", train_source)
-        self.assertIn(
-            "log_training_mode_summary(eval_env, env_config, train_config, run_dir)",
-            train_source,
+    def test_observation_dim_sizes_helper_exists(self) -> None:
+        source = _class_method_source(
+            "BiomechanicsJoystickEnv",
+            "observation_dim_sizes",
         )
+        self.assertIn("actor_observation_size", source)
+        self.assertIn("critic_observation_size", source)
+
+    def test_production_skips_eager_sample_reset(self) -> None:
+        production = (PROJECT_ROOT / "amp" / "production.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('stage("env/reset_batch"', production)
+        self.assertNotIn("sample = env.reset(sample_key)", production)
+
+    def test_warp_startup_skips_metadata_physics_reset(self) -> None:
+        train_source = (PROJECT_ROOT / "train.py").read_text(encoding="utf-8")
+        self.assertIn("warp_skip_metadata_reset", train_source)
+        self.assertIn("reset_env=not warp_skip_metadata_reset", train_source)
+        manifest = (PROJECT_ROOT / "phase1_manifest.py").read_text(encoding="utf-8")
+        self.assertIn("reset_env: bool = True", manifest)
+        self.assertIn("observation_dim_sizes()", manifest)
 
 
 if __name__ == "__main__":

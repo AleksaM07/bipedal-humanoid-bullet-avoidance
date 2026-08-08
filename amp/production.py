@@ -190,14 +190,8 @@ def create_production_state(
     rng, reset_key, policy_key, value_key, amp_key = jax.random.split(rng, 5)
     stage = profiler.stage if profiler is not None else None
 
-    # Match the physics-only Warp smoke path: do not run an eager single-env
-    # reset before jit(vmap(reset)). Eager forward on the shared Warp contact
-    # buffers is what made production leak int32[naconmax] BatchTracers even
-    # after the reset-template fix.
-    refresh_template = getattr(env, "_refresh_reset_data_template", None)
-    if callable(refresh_template):
-        refresh_template()
-
+    # Match the physics-only Warp smoke path: first transformed call on the
+    # train env must be the compiled batched reset (no prior eager forward).
     reset_keys = jax.random.split(reset_key, num_envs)
     batch_context = (
         stage("env/reset_batch", update_index=0, capture_memory=True)
