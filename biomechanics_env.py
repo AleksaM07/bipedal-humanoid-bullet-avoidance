@@ -408,7 +408,23 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             self._left_foot_sole_geom_id,
             self._right_foot_sole_geom_id,
         ])
+        # Allocate MJX Data once outside jax.vmap/jit. Warp contact buffers are
+        # DATA_NON_VMAP (shape naconmax); creating them inside vmap(reset) wraps
+        # int32[naconmax] in a BatchTracer that escapes the transform.
+        with _environment_stage("env/make_reset_data_template"):
+            self._reset_data_template = mjx.make_data(
+                self._mj_model,
+                **make_data_kwargs(
+                    self._physics_backend,
+                    self._config.get("warp_naconmax", None),
+                    self._config.get("warp_njmax", None),
+                ),
+            ).replace(ctrl=self._default_ctrl)
         self._configure_policy_observation_layout()
+
+    def _fresh_reset_data(self) -> mjx.Data:
+        """Return reset Data without host-allocating under JAX transforms."""
+        return self._reset_data_template.replace(ctrl=self._default_ctrl)
 
     def _configure_phase1_task(self) -> None:
         """Resolve immutable Phase 1 curriculum and goal settings."""
@@ -668,16 +684,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             jax.random.split(rng, 10)
         )
         ctrl = self._default_ctrl
-        base_data = mjx.make_data(
-            self._mj_model,
-            **make_data_kwargs(
-                self._physics_backend,
-                self._config.get("warp_naconmax", None),
-                self._config.get("warp_njmax", None),
-            ),
-        ).replace(
-            ctrl=ctrl,
-        )
+        base_data = self._fresh_reset_data()
         (
             data,
             init_motion_count,
