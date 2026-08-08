@@ -376,6 +376,7 @@ Master-complete
 
 Sve prethodno plus:
 
+STANDING UP i kretanje iz down poza
 jedan projektil;
 anticipatorni idealized perception;
 projectile curriculum;

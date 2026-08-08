@@ -234,6 +234,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
     STUCK_COMMAND_THRESHOLD = 0.10
     STUCK_VELOCITY_THRESHOLD = 0.05
     STUCK_PENALTY = 1.0
+    MOTION_INIT_MAX_ATTEMPTS = 8
     LOW_HEIGHT_COST_SCALE = 20.0
     REWARD_MIN = -5.0
     REWARD_MAX = 3.0
@@ -432,6 +433,7 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         self._motion_init_qpos = jp.reshape(self._init_q, (1, 1, -1))
         self._motion_init_qvel = jp.zeros((1, 1, self._mjx_model.nv))
         self._motion_init_frame_counts = jp.ones((1,), dtype=jp.int32)
+        self._motion_init_valid_clip_ids = jp.zeros((1,), dtype=jp.int32)
         if not self._config.get("random_motion_init", False):
             return
         dataset_path = self._config.get("motion_init_dataset", None)
@@ -442,9 +444,13 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             raise ValueError("Motion initialization qpos does not match canonical XML.")
         if dataset.qvel.shape[-1] != self._mjx_model.nv:
             raise ValueError("Motion initialization qvel does not match canonical XML.")
+        valid_clip_ids = np.nonzero(np.asarray(dataset.frame_counts) > 0)[0]
+        if valid_clip_ids.size == 0:
+            raise ValueError("Motion initialization dataset has no non-empty clips.")
         self._motion_init_qpos = jp.asarray(dataset.qpos)
         self._motion_init_qvel = jp.asarray(dataset.qvel)
         self._motion_init_frame_counts = jp.asarray(dataset.frame_counts)
+        self._motion_init_valid_clip_ids = jp.asarray(valid_clip_ids, dtype=jp.int32)
 
     def _configure_policy_observation_layout(self) -> None:
         """Reconstruct the policy observation layout saved in a checkpoint."""
@@ -661,21 +667,8 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         ) = (
             jax.random.split(rng, 10)
         )
-        qpos, qvel = self._sample_initial_state(motion_key, heading_key)
-        pose_noise = (
-            jax.random.uniform(
-                pose_key,
-                shape=(self.action_size,),
-                minval=-1.0,
-                maxval=1.0,
-            )
-            * self._init_actuator_noise
-            * float(self._config.get("state_perturbation_scale", 0.01))
-            / 0.01
-        )
-        qpos = qpos.at[self._actuator_qpos_indices].add(pose_noise)
         ctrl = self._default_ctrl
-        data = mjx.make_data(
+        base_data = mjx.make_data(
             self._mj_model,
             **make_data_kwargs(
                 self._physics_backend,
@@ -683,36 +676,19 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
                 self._config.get("warp_njmax", None),
             ),
         ).replace(
-            qpos=qpos,
-            qvel=qvel,
             ctrl=ctrl,
         )
-        data = mjx.forward(self._mjx_model, data)
-        if (
-            self._config.get("random_motion_init", False)
-            and self._physics_backend != "mjx_warp"
-        ):
-            fallback_qpos = self._init_q.at[2].set(self._standing_height())
-            fallback_data = mjx.make_data(
-                self._mj_model,
-                **make_data_kwargs(
-                    self._physics_backend,
-                    self._config.get("warp_naconmax", None),
-                    self._config.get("warp_njmax", None),
-                ),
-            ).replace(
-                qpos=fallback_qpos,
-                qvel=jp.zeros(self._mjx_model.nv),
-                ctrl=ctrl,
-            )
-            fallback_data = mjx.forward(self._mjx_model, fallback_data)
-            invalid_motion_init = self._get_done(data)
-            data = jax.lax.cond(
-                invalid_motion_init,
-                lambda _: fallback_data,
-                lambda _: data,
-                operand=None,
-            )
+        (
+            data,
+            init_motion_count,
+            init_rejected_count,
+            init_fallback_count,
+        ) = self._sample_reset_data(
+            base_data,
+            motion_key,
+            heading_key,
+            pose_key,
+        )
         qpos = data.qpos
         command = self.sample_command(command_key)
         info = {
@@ -739,6 +715,9 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             "terminated": jp.array(False),
             "truncated": jp.array(False),
             "termination_reason": jp.array(TERMINATION_REASON.NONE, dtype=jp.int32),
+            "init_motion_count": init_motion_count,
+            "init_rejected_count": init_rejected_count,
+            "init_fallback_count": init_fallback_count,
         }
         self._initialize_curriculum_info(info, command_key)
         if self._config.get("goal_conditioned", False):
@@ -770,6 +749,9 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             "terminated": jp.array(0.0),
             "truncated": jp.array(0.0),
             "termination_reason": jp.array(0.0),
+            "init/motion_count": init_motion_count.astype(jp.float32),
+            "init/rejected_count": init_rejected_count.astype(jp.float32),
+            "init/fallback_count": init_fallback_count.astype(jp.float32),
             **{
                 f"termination/{name}": jp.array(0.0)
                 for name in TERMINATION_REASON_NAMES.values()
@@ -859,17 +841,208 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         qpos = qpos.at[:2].set(jp.zeros(2))
         if self._config.get("random_heading_init", False):
             yaw = jax.random.uniform(heading_key, minval=-jp.pi, maxval=jp.pi)
-            qpos = qpos.at[3:7].set(self._apply_heading(qpos[3:7], yaw))
-            c, s = jp.cos(yaw), jp.sin(yaw)
-            world_linear = qvel[:3]
-            rotated_linear = jp.array(
-                [
-                    c * world_linear[0] - s * world_linear[1],
-                    s * world_linear[0] + c * world_linear[1],
-                    world_linear[2],
-                ]
+            qpos, qvel = self._apply_random_heading(qpos, qvel, yaw)
+        return qpos, qvel
+
+    def _sample_reset_data(
+        self,
+        base_data: mjx.Data,
+        motion_key: jax.Array,
+        heading_key: jax.Array,
+        pose_key: jax.Array,
+    ) -> tuple[mjx.Data, jax.Array, jax.Array, jax.Array]:
+        """Sample a reset state, rejecting terminal motion frames before reset."""
+        standing_heading_key, fallback_heading_key, motion_heading_key = jax.random.split(
+            heading_key,
+            3,
+        )
+        standing_pose_key, fallback_pose_key, motion_pose_key = jax.random.split(
+            pose_key,
+            3,
+        )
+        standing_qpos, standing_qvel = self._sample_standing_initial_state(
+            standing_heading_key,
+            standing_pose_key,
+            apply_noise=True,
+        )
+        standing_data = self._build_reset_data(base_data, standing_qpos, standing_qvel)
+        fallback_qpos, fallback_qvel = self._sample_standing_initial_state(
+            fallback_heading_key,
+            fallback_pose_key,
+            apply_noise=False,
+        )
+        fallback_data = self._build_reset_data(base_data, fallback_qpos, fallback_qvel)
+        if not self._config.get("random_motion_init", False):
+            return (
+                standing_data,
+                jp.array(0, dtype=jp.int32),
+                jp.array(0, dtype=jp.int32),
+                jp.array(0, dtype=jp.int32),
             )
-            qvel = qvel.at[:3].set(rotated_linear)
+
+        use_key, motion_sample_key = jax.random.split(motion_key)
+        use_motion = jax.random.bernoulli(
+            use_key,
+            p=float(self._config.get("motion_init_probability", 0.8)),
+        )
+        selected_motion_data = fallback_data
+        accepted = jp.array(False)
+        rejected_count = jp.array(0, dtype=jp.int32)
+        motion_count = jp.array(0, dtype=jp.int32)
+        next_motion_key = motion_sample_key
+        next_heading_key = motion_heading_key
+        next_pose_key = motion_pose_key
+
+        for _ in range(self.MOTION_INIT_MAX_ATTEMPTS):
+            pending = use_motion & (~accepted)
+            next_motion_key, sample_motion_key = jax.random.split(next_motion_key)
+            next_heading_key, sample_heading_key = jax.random.split(next_heading_key)
+            next_pose_key, sample_pose_key = jax.random.split(next_pose_key)
+            candidate_qpos, candidate_qvel = self._sample_motion_initial_state(
+                sample_motion_key,
+                sample_heading_key,
+                sample_pose_key,
+            )
+            candidate_data = self._build_reset_data(
+                base_data,
+                candidate_qpos,
+                candidate_qvel,
+            )
+            invalid = self._get_done(candidate_data)
+            take_candidate = pending & (~invalid)
+            selected_motion_data = select_data(
+                selected_motion_data,
+                take_candidate,
+                candidate_data,
+                self._physics_backend,
+            )
+            motion_count = motion_count + pending.astype(jp.int32)
+            rejected_count = rejected_count + (pending & invalid).astype(jp.int32)
+            accepted = accepted | take_candidate
+
+        motion_or_fallback = selected_motion_data
+        selected_data = select_data(
+            standing_data,
+            use_motion,
+            motion_or_fallback,
+            self._physics_backend,
+        )
+        fallback_count = jp.where(
+            use_motion & (~accepted),
+            jp.array(1, dtype=jp.int32),
+            jp.array(0, dtype=jp.int32),
+        )
+        return selected_data, motion_count, rejected_count, fallback_count
+
+    def _build_reset_data(
+        self,
+        base_data: mjx.Data,
+        qpos: jax.Array,
+        qvel: jax.Array,
+    ) -> mjx.Data:
+        """Build and forward one candidate reset state."""
+        return mjx.forward(
+            self._mjx_model,
+            base_data.replace(qpos=qpos, qvel=qvel),
+        )
+
+    def _sample_standing_initial_state(
+        self,
+        heading_key: jax.Array,
+        pose_key: jax.Array,
+        *,
+        apply_noise: bool,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Return the known valid standing init, optionally with reset noise."""
+        qpos = self._init_q.at[:2].set(jp.zeros(2))
+        qvel = jp.zeros(self._mjx_model.nv)
+        if self._config.get("random_heading_init", False):
+            yaw = jax.random.uniform(heading_key, minval=-jp.pi, maxval=jp.pi)
+            qpos, qvel = self._apply_random_heading(qpos, qvel, yaw)
+        if apply_noise:
+            qpos = self._apply_initial_pose_noise(qpos, pose_key)
+        return qpos, qvel
+
+    def _sample_motion_initial_state(
+        self,
+        motion_key: jax.Array,
+        heading_key: jax.Array,
+        pose_key: jax.Array,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Sample one coherent motion frame and transform it into reset space."""
+        clip_key, frame_key = jax.random.split(motion_key)
+        clip_index = jax.random.randint(
+            clip_key,
+            shape=(),
+            minval=0,
+            maxval=self._motion_init_valid_clip_ids.shape[0],
+        )
+        clip_id = self._motion_init_valid_clip_ids[clip_index]
+        frame_count = jp.maximum(self._motion_init_frame_counts[clip_id], 1)
+        frame_id = jax.random.randint(
+            frame_key,
+            shape=(),
+            minval=0,
+            maxval=frame_count,
+        )
+        qpos = self._motion_init_qpos[clip_id, frame_id]
+        qvel = self._motion_init_qvel[clip_id, frame_id]
+        qpos = qpos.at[3:7].set(
+            qpos[3:7] / jp.maximum(jp.linalg.norm(qpos[3:7]), 1e-8)
+        )
+        qpos = qpos.at[:2].set(jp.zeros(2))
+        if self._config.get("random_heading_init", False):
+            yaw = jax.random.uniform(heading_key, minval=-jp.pi, maxval=jp.pi)
+            qpos, qvel = self._apply_random_heading(qpos, qvel, yaw)
+        qpos = self._apply_initial_pose_noise(qpos, pose_key)
+        return qpos, qvel
+
+    def _apply_initial_pose_noise(
+        self,
+        qpos: jax.Array,
+        pose_key: jax.Array,
+    ) -> jax.Array:
+        """Apply the existing actuator-space reset noise to a candidate qpos."""
+        pose_noise = (
+            jax.random.uniform(
+                pose_key,
+                shape=(self.action_size,),
+                minval=-1.0,
+                maxval=1.0,
+            )
+            * self._init_actuator_noise
+            * float(self._config.get("state_perturbation_scale", 0.01))
+            / 0.01
+        )
+        return qpos.at[self._actuator_qpos_indices].add(pose_noise)
+
+    def _apply_random_heading(
+        self,
+        qpos: jax.Array,
+        qvel: jax.Array,
+        yaw: jax.Array,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Rotate a reset state by world yaw while keeping qpos/qvel coherent."""
+        qpos = qpos.at[3:7].set(self._apply_heading(qpos[3:7], yaw))
+        c, s = jp.cos(yaw), jp.sin(yaw)
+        world_linear = qvel[:3]
+        rotated_linear = jp.array(
+            [
+                c * world_linear[0] - s * world_linear[1],
+                s * world_linear[0] + c * world_linear[1],
+                world_linear[2],
+            ]
+        )
+        world_angular = qvel[3:6]
+        rotated_angular = jp.array(
+            [
+                c * world_angular[0] - s * world_angular[1],
+                s * world_angular[0] + c * world_angular[1],
+                world_angular[2],
+            ]
+        )
+        qvel = qvel.at[:3].set(rotated_linear)
+        qvel = qvel.at[3:6].set(rotated_angular)
         return qpos, qvel
 
     @staticmethod

@@ -3,6 +3,7 @@ import functools
 import json
 import re
 import time
+from dataclasses import fields
 from pathlib import Path
 
 import jax
@@ -13,7 +14,9 @@ import numpy as np
 from brax.training import checkpoint
 from brax.training import networks as brax_networks
 from brax.training.acme import running_statistics
+from brax.training.agents.ppo import losses
 from brax.training.agents.ppo import networks as ppo_networks
+from flax import serialization
 from mujoco import mjx
 
 from biomechanics_env import BiomechanicsJoystickEnv
@@ -43,6 +46,7 @@ from config import (
     KEY_W,
     expand_reference_gait_files,
 )
+from phase1_backends import resolve_warp_capacities
 from phase1_termination import termination_reason_name
 from phase1_profiling import actual_physics_backend
 
@@ -194,6 +198,22 @@ def infer_xml_path(checkpoint_path: Path, run_config: dict | None) -> str | None
     return None
 
 
+def make_environment_from_run_config(
+    checkpoint_path: Path,
+    run_config: dict,
+) -> BiomechanicsJoystickEnv:
+    """Rebuild the saved env config for Phase 1 checkpoint-only inference."""
+    allowed = {field.name for field in fields(EnvConfig)}
+    env_values = {
+        key: value
+        for key, value in run_config.get("env", {}).items()
+        if key in allowed
+    }
+    if "xml_path" not in env_values or env_values["xml_path"] is None:
+        env_values["xml_path"] = infer_xml_path(checkpoint_path, run_config)
+    return make_environment(EnvConfig(**env_values))
+
+
 def read_checkpoint_observation_size(checkpoint_path: Path) -> int | None:
     """Procitaj observation_size iz Brax checkpoint metadata fajla."""
     network_config = read_checkpoint_network_config(checkpoint_path)
@@ -254,9 +274,19 @@ def validate_action_compatibility(checkpoint_path: Path, action_size: int) -> No
     )
 
 
+def is_phase1_checkpoint(checkpoint_path: Path) -> bool:
+    """Return whether checkpoint dir uses the custom Phase 1 msgpack layout."""
+    return (checkpoint_path / "phase1_metadata.json").exists()
+
+
 def load_ppo_policy(checkpoint_path: Path, deterministic: bool):
     """Ucita Brax PPO checkpoint i rekonstruise inference policy."""
     checkpoint_path = checkpoint_path.resolve()
+    if is_phase1_checkpoint(checkpoint_path):
+        return load_phase1_ppo_policy(
+            checkpoint_path,
+            deterministic=deterministic,
+        )
     params = checkpoint.load(str(checkpoint_path))
     networks = load_ppo_networks(checkpoint_path)
     make_policy = ppo_networks.make_inference_fn(networks)
@@ -303,6 +333,79 @@ def load_ppo_networks(checkpoint_path: Path):
         preprocess_observations_fn=preprocess_observations_fn,
         **kwargs,
     )
+
+
+def load_phase1_ppo_policy(checkpoint_path: Path, deterministic: bool):
+    """Load the custom Phase 1 msgpack checkpoint bundle for viewer inference."""
+    run_config = find_run_config(checkpoint_path)
+    if run_config is None:
+        raise FileNotFoundError(
+            f"Could not find config.json above Phase 1 checkpoint {checkpoint_path}."
+        )
+
+    env = make_environment_from_run_config(
+        checkpoint_path=checkpoint_path,
+        run_config=run_config,
+    )
+    sample = env.reset(jax.random.PRNGKey(0))
+    saved_network = run_config.get("brax_ppo", {}).get("network_factory", {})
+    network_kwargs = {
+        "policy_hidden_layer_sizes": tuple(
+            saved_network.get("policy_hidden_layer_sizes", (512, 256, 128))
+        ),
+        "value_hidden_layer_sizes": tuple(
+            saved_network.get("value_hidden_layer_sizes", (512, 256, 128))
+        ),
+        "policy_obs_key": saved_network.get("policy_obs_key", "state"),
+        "value_obs_key": saved_network.get("value_obs_key", "privileged_state"),
+        "activation": brax_networks.ACTIVATION[
+            saved_network.get("activation", "silu").split(".")[-1]
+        ],
+    }
+    ppo_network_bundle = ppo_networks.make_ppo_networks(
+        jax.tree_util.tree_map(lambda value: value.shape, sample.obs),
+        env.action_size,
+        preprocess_observations_fn=running_statistics.normalize,
+        **network_kwargs,
+    )
+    policy_key, value_key = jax.random.split(jax.random.PRNGKey(1))
+    params_template = losses.PPONetworkParams(
+        policy=ppo_network_bundle.policy_network.init(policy_key),
+        value=ppo_network_bundle.value_network.init(value_key),
+    )
+    params = serialization.from_bytes(
+        params_template,
+        (checkpoint_path / "ppo_params.msgpack").read_bytes(),
+    )
+    normalizer_template = running_statistics.init_state(sample.obs, std_eps=1e-3)
+    normalizer = serialization.from_bytes(
+        normalizer_template,
+        (checkpoint_path / "observation_normalizer.msgpack").read_bytes(),
+    )
+
+    def policy(observations, rng):
+        batched_obs = jax.tree_util.tree_map(
+            lambda value: value[None, ...],
+            observations,
+        )
+        logits = ppo_network_bundle.policy_network.apply(
+            normalizer,
+            params.policy,
+            batched_obs,
+        )
+        if deterministic:
+            action = ppo_network_bundle.parametric_action_distribution.mode(logits)[0]
+        else:
+            raw_action = ppo_network_bundle.parametric_action_distribution.sample_no_postprocessing(
+                logits,
+                rng,
+            )
+            action = ppo_network_bundle.parametric_action_distribution.postprocess(
+                raw_action
+            )[0]
+        return action, {}
+
+    return policy
 
 
 def parse_observation_size(raw_observation_size):
@@ -451,6 +554,7 @@ def inspect_policy(env, policy, rng, command: np.ndarray, steps: int) -> None:
     z_values = []
     torso_up_values = []
     action_norm_values = []
+    termination_counts: dict[str, int] = {}
 
     print("compiling first JAX inspect step...", flush=True)
     rng, action_key = jax.random.split(rng)
@@ -472,6 +576,12 @@ def inspect_policy(env, policy, rng, command: np.ndarray, steps: int) -> None:
         z_values.append(qpos_z)
         torso_up_values.append(torso_up)
         action_norm_values.append(action_norm)
+        reason_text = ""
+        if done:
+            reason_code = int(np.asarray(state.info.get("termination_reason", 0)))
+            reason_name = termination_reason_name(reason_code)
+            termination_counts[reason_name] = termination_counts.get(reason_name, 0) + 1
+            reason_text = f" reason={reason_name}"
 
         if step % DEBUG_PRINT_INTERVAL == 0 or done:
             print(
@@ -481,7 +591,8 @@ def inspect_policy(env, policy, rng, command: np.ndarray, steps: int) -> None:
                 f"z={qpos_z:.3f} "
                 f"torso_up={torso_up:.3f} "
                 f"done={int(done)} "
-                f"action_norm={action_norm:.3f}",
+                f"action_norm={action_norm:.3f}"
+                f"{reason_text}",
                 flush=True,
             )
 
@@ -504,7 +615,8 @@ def inspect_policy(env, policy, rng, command: np.ndarray, steps: int) -> None:
         f"min_z={np.min(z_values):.3f} "
         f"mean_torso_up={np.mean(torso_up_values):.3f} "
         f"min_torso_up={np.min(torso_up_values):.3f} "
-        f"mean_action_norm={np.mean(action_norm_values):.3f}",
+        f"mean_action_norm={np.mean(action_norm_values):.3f} "
+        f"termination_counts={termination_counts}",
         flush=True,
     )
 
@@ -615,9 +727,40 @@ def main():
         if args.action_smoothing is not None
         else float(run_env_value(run_config, "action_smoothing", 0.5))
     )
+    warp_graph_mode = str(run_env_value(run_config, "warp_graph_mode", "warp"))
     accurate_physics = bool(
         run_env_value(run_config, "accurate_physics", True)
     ) and not args.fast_physics
+    training_mode = str(run_env_value(run_config, "training_mode", "legacy_ppo"))
+    curriculum_enabled = bool(
+        run_env_value(run_config, "curriculum_enabled", False)
+    )
+    curriculum_start_level = int(
+        run_env_value(run_config, "curriculum_start_level", 0)
+    )
+    goal_conditioned = bool(run_env_value(run_config, "goal_conditioned", False))
+    goal_start_level = int(run_env_value(run_config, "goal_start_level", 0))
+    goal_include_phase = bool(run_env_value(run_config, "goal_include_phase", False))
+    goal_target_radius = float(run_env_value(run_config, "goal_target_radius", 0.35))
+    goal_brake_radius = float(run_env_value(run_config, "goal_brake_radius", 0.7))
+    goal_speed_tolerance = float(
+        run_env_value(run_config, "goal_speed_tolerance", 0.15)
+    )
+    goal_yaw_tolerance_rad = float(
+        run_env_value(run_config, "goal_yaw_tolerance_rad", 0.2617993878)
+    )
+    goal_dwell_time_seconds = float(
+        run_env_value(run_config, "goal_dwell_time_seconds", 1.5)
+    )
+    random_motion_init = bool(run_env_value(run_config, "random_motion_init", False))
+    motion_init_dataset = run_env_value(run_config, "motion_init_dataset")
+    motion_init_probability = float(
+        run_env_value(run_config, "motion_init_probability", 0.8)
+    )
+    random_heading_init = bool(run_env_value(run_config, "random_heading_init", False))
+    state_perturbation_scale = float(
+        run_env_value(run_config, "state_perturbation_scale", 0.01)
+    )
 
     command_profile = (
         infer_command_profile(args.checkpoint, run_config)
@@ -675,6 +818,9 @@ def main():
         f"init_qpos_file={init_qpos_file} | "
         f"xml_path={xml_path} | "
         f"legacy_action_prior={legacy_action_prior} | "
+        f"training_mode={training_mode} | "
+        f"curriculum_enabled={curriculum_enabled} | "
+        f"goal_conditioned={goal_conditioned} | "
         f"reference_gait={reference_gait} | "
         f"reference_gait_file={reference_gait_file} | "
         f"reference_target_observation={reference_target_observation} | "
@@ -690,6 +836,7 @@ def main():
         env_version=env_version,
         playground_impl=playground_impl,
         physics_backend=physics_backend,
+        warp_graph_mode=warp_graph_mode,
         command_profile=command_profile,
         reference_gait=reference_gait,
         reference_gait_file=reference_gait_file,
@@ -701,6 +848,22 @@ def main():
         action_smoothing=action_smoothing,
         init_qpos_file=init_qpos_file,
         accurate_physics=accurate_physics,
+        training_mode=training_mode,
+        curriculum_enabled=curriculum_enabled,
+        curriculum_start_level=curriculum_start_level,
+        goal_conditioned=goal_conditioned,
+        goal_start_level=goal_start_level,
+        goal_include_phase=goal_include_phase,
+        goal_target_radius=goal_target_radius,
+        goal_brake_radius=goal_brake_radius,
+        goal_speed_tolerance=goal_speed_tolerance,
+        goal_yaw_tolerance_rad=goal_yaw_tolerance_rad,
+        goal_dwell_time_seconds=goal_dwell_time_seconds,
+        random_motion_init=random_motion_init,
+        motion_init_dataset=motion_init_dataset,
+        motion_init_probability=motion_init_probability,
+        random_heading_init=random_heading_init,
+        state_perturbation_scale=state_perturbation_scale,
     )
     env = make_environment(env_config)
     backend = actual_physics_backend(env.mjx_model)
@@ -773,6 +936,8 @@ def make_environment(env_config: EnvConfig):
     """Napravi env za viewer."""
     config_overrides = {
         "impl": env_config.playground_impl,
+        "physics_backend": env_config.physics_backend,
+        "warp_graph_mode": env_config.warp_graph_mode,
         "enable_erfi": False,
         "command_profile": env_config.command_profile,
         "reference_gait": env_config.reference_gait,
@@ -781,7 +946,34 @@ def make_environment(env_config: EnvConfig):
         "policy_observation_dict": env_config.policy_observation_dict,
         "action_smoothing": env_config.action_smoothing,
         "legacy_action_prior": env_config.legacy_action_prior,
+        "training_mode": env_config.training_mode,
+        "curriculum_enabled": env_config.curriculum_enabled,
+        "curriculum_start_level": env_config.curriculum_start_level,
+        "goal_conditioned": env_config.goal_conditioned,
+        "goal_start_level": env_config.goal_start_level,
+        "goal_include_phase": env_config.goal_include_phase,
+        "goal_target_radius": env_config.goal_target_radius,
+        "goal_brake_radius": env_config.goal_brake_radius,
+        "goal_speed_tolerance": env_config.goal_speed_tolerance,
+        "goal_yaw_tolerance_rad": env_config.goal_yaw_tolerance_rad,
+        "goal_dwell_time_seconds": env_config.goal_dwell_time_seconds,
+        "random_motion_init": env_config.random_motion_init,
+        "motion_init_dataset": env_config.motion_init_dataset,
+        "motion_init_probability": env_config.motion_init_probability,
+        "random_heading_init": env_config.random_heading_init,
+        "state_perturbation_scale": env_config.state_perturbation_scale,
     }
+    if env_config.physics_backend == "mjx_warp":
+        plan = resolve_warp_capacities(
+            num_worlds=1,
+            warp_naconmax=env_config.warp_naconmax,
+            warp_njmax=env_config.warp_njmax,
+        )
+        config_overrides["warp_naconmax"] = plan.naconmax
+        config_overrides["warp_njmax"] = plan.njmax
+        config_overrides["warp_num_worlds"] = plan.num_worlds
+        config_overrides["warp_naconmax_source"] = plan.naconmax_source
+        config_overrides["warp_njmax_source"] = plan.njmax_source
     if env_config.xml_path is not None:
         config_overrides["xml_path"] = env_config.xml_path
     if env_config.reference_gait_file is not None:
