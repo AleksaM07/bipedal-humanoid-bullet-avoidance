@@ -50,12 +50,21 @@ def find_run_file(checkpoint: Path, filename: str) -> Path:
     raise FileNotFoundError(f"Could not find {filename} above {checkpoint}")
 
 
-def load_runtime(checkpoint: Path) -> tuple[Any, Any, Any, Any, Any, dict]:
+def load_runtime(
+    checkpoint: Path,
+    *,
+    physics_backend: str | None = None,
+) -> tuple[Any, Any, Any, Any, Any, dict]:
     run_config = json.loads(find_run_file(checkpoint, "config.json").read_text(encoding="utf-8"))
     allowed = {field.name for field in fields(EnvConfig)}
     env_values = {key: value for key, value in run_config["env"].items() if key in allowed}
     env_values["random_motion_init"] = False
     env_values["random_heading_init"] = False
+    if physics_backend is not None:
+        env_values["physics_backend"] = physics_backend
+        env_values["playground_impl"] = (
+            "warp" if physics_backend == "mjx_warp" else "jax"
+        )
     env = make_environment(EnvConfig(**env_values), enable_erfi=False)
     if not (checkpoint / "phase1_metadata.json").exists():
         from evaluate import load_ppo_policy
@@ -375,11 +384,27 @@ def main() -> None:
     parser.add_argument("--video-output", type=Path)
     parser.add_argument("--metrics-output", type=Path, default=Path("artifacts/phase1_results/evaluation"))
     parser.add_argument("--speed-sweep", default="0.0,0.4,0.6,0.8,1.0,1.2")
+    parser.add_argument("--device", choices=["gpu", "cpu"], default="gpu")
+    parser.add_argument(
+        "--physics-backend",
+        choices=["mjx_jax", "mjx_warp"],
+        default=None,
+        help="Override saved training backend. Use mjx_jax for CPU eval.",
+    )
     args = parser.parse_args()
+    if args.device == "cpu":
+        import jax
+
+        jax.config.update("jax_default_device", jax.devices("cpu")[0])
+        if args.physics_backend is None:
+            args.physics_backend = "mjx_jax"
     checkpoint = args.checkpoint.resolve()
     manifest_path = args.scenario_manifest if args.scenario_manifest.is_absolute() else PROJECT_ROOT / args.scenario_manifest
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    env, ppo_networks, params, normalizer, amp_runtime, _ = load_runtime(checkpoint)
+    env, ppo_networks, params, normalizer, amp_runtime, _ = load_runtime(
+        checkpoint,
+        physics_backend=args.physics_backend,
+    )
     rows = []
     for index, scenario in enumerate(manifest["scenarios"]):
         video = None
