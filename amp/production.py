@@ -187,19 +187,29 @@ def create_production_state(
     profiler: Phase1Profiler | None = None,
 ) -> tuple[networks.PPONetworks, optax.GradientTransformation, Any, ProductionAMPState]:
     """Initialize vectorized environment, PPO, normalizer, and AMP state."""
-    rng, sample_key, reset_key, policy_key, value_key, amp_key = jax.random.split(
-        rng,
-        6,
-    )
+    rng, reset_key, policy_key, value_key, amp_key = jax.random.split(rng, 5)
     stage = profiler.stage if profiler is not None else None
-    reset_context = (
-        stage("env/reset_first", update_index=0, capture_memory=True)
+
+    # Match the physics-only Warp smoke path: do not run an eager single-env
+    # reset before jit(vmap(reset)). Eager forward on the shared Warp contact
+    # buffers is what made production leak int32[naconmax] BatchTracers even
+    # after the reset-template fix.
+    refresh_template = getattr(env, "_refresh_reset_data_template", None)
+    if callable(refresh_template):
+        refresh_template()
+
+    reset_keys = jax.random.split(reset_key, num_envs)
+    batch_context = (
+        stage("env/reset_batch", update_index=0, capture_memory=True)
         if stage
         else nullcontext()
     )
-    with reset_context:
-        sample = env.reset(sample_key)
-    observation_size = jax.tree_util.tree_map(lambda value: value.shape, sample.obs)
+    with batch_context:
+        env_state = jax.jit(wrapped_env.reset)(reset_keys)
+        jax.block_until_ready(env_state.reward)
+    sample_obs = jax.tree_util.tree_map(lambda value: value[0], env_state.obs)
+    observation_size = jax.tree_util.tree_map(lambda value: value.shape, sample_obs)
+
     network_context = stage("ppo/create_networks", update_index=0) if stage else nullcontext()
     with network_context:
         ppo_networks = networks.make_ppo_networks(
@@ -226,22 +236,13 @@ def create_production_state(
         )
         ppo_optimizer_state = ppo_optimizer.init(ppo_params)
     observation_normalizer = running_statistics.init_state(
-        sample.obs,
+        sample_obs,
         std_eps=1e-3,
     )
     input_dim = int(dataset.features.shape[-1]) * config.amp.window_length
     amp_context = stage("amp/init_discriminator", update_index=0) if stage else nullcontext()
     with amp_context:
         _, _, amp_state = create_amp_state(amp_key, config.amp, input_dim)
-    reset_keys = jax.random.split(reset_key, num_envs)
-    batch_context = (
-        stage("env/reset_batch", update_index=0, capture_memory=True)
-        if stage
-        else nullcontext()
-    )
-    with batch_context:
-        env_state = jax.jit(wrapped_env.reset)(reset_keys)
-        jax.block_until_ready(env_state.reward)
     state = ProductionAMPState(
         ppo_params=ppo_params,
         ppo_optimizer_state=ppo_optimizer_state,

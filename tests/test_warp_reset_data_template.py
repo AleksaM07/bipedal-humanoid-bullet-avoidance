@@ -34,10 +34,17 @@ class WarpResetDataTemplateTests(unittest.TestCase):
         self.assertIn("self._fresh_reset_data()", source)
         self.assertNotIn("mjx.make_data(", source)
 
-    def test_init_builds_reset_data_template(self) -> None:
+    def test_init_refreshes_reset_data_template(self) -> None:
         source = _class_method_source("BiomechanicsJoystickEnv", "__init__")
+        self.assertIn("self._refresh_reset_data_template()", source)
+
+    def test_refresh_reset_data_template_allocates_outside_vmap(self) -> None:
+        source = _class_method_source(
+            "BiomechanicsJoystickEnv",
+            "_refresh_reset_data_template",
+        )
         self.assertIn("self._reset_data_template = mjx.make_data(", source)
-        self.assertIn('env/make_reset_data_template', source)
+        self.assertIn("env/make_reset_data_template", source)
 
     def test_fresh_reset_data_helper_exists(self) -> None:
         source = _class_method_source(
@@ -46,6 +53,16 @@ class WarpResetDataTemplateTests(unittest.TestCase):
         )
         self.assertIn("self._reset_data_template.replace", source)
         self.assertNotIn("mjx.make_data(", source)
+
+    def test_production_batched_reset_before_eager_sample_reset(self) -> None:
+        production = (
+            Path(__file__).resolve().parents[1] / "amp" / "production.py"
+        ).read_text(encoding="utf-8")
+        batch_at = production.find("stage(\"env/reset_batch\"")
+        sample_at = production.find("sample = env.reset(sample_key)")
+        self.assertGreater(batch_at, 0)
+        self.assertEqual(sample_at, -1)
+        self.assertIn("_refresh_reset_data_template", production)
 
 
 if __name__ == "__main__":

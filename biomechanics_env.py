@@ -411,6 +411,17 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
         # Allocate MJX Data once outside jax.vmap/jit. Warp contact buffers are
         # DATA_NON_VMAP (shape naconmax); creating them inside vmap(reset) wraps
         # int32[naconmax] in a BatchTracer that escapes the transform.
+        self._refresh_reset_data_template()
+        self._configure_policy_observation_layout()
+
+    def _refresh_reset_data_template(self) -> None:
+        """Rebuild pristine reset Data after eager resets/forwards.
+
+        An eager ``env.reset`` / ``mjx.forward`` can leave Warp contact buffers
+        in a state where a later ``jit(vmap(reset))`` leaks ``int32[naconmax]``
+        BatchTracers. Physics-only smoke (no prior eager reset) does not hit
+        that path; production manifest/sample resets do.
+        """
         with _environment_stage("env/make_reset_data_template"):
             self._reset_data_template = mjx.make_data(
                 self._mj_model,
@@ -420,7 +431,6 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
                     self._config.get("warp_njmax", None),
                 ),
             ).replace(ctrl=self._default_ctrl)
-        self._configure_policy_observation_layout()
 
     def _fresh_reset_data(self) -> mjx.Data:
         """Return reset Data without host-allocating under JAX transforms."""
