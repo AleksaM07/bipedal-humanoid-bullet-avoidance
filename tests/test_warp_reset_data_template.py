@@ -58,11 +58,23 @@ class WarpResetDataTemplateTests(unittest.TestCase):
         production = (
             Path(__file__).resolve().parents[1] / "amp" / "production.py"
         ).read_text(encoding="utf-8")
-        batch_at = production.find("stage(\"env/reset_batch\"")
+        batch_at = production.find('stage("env/reset_batch"')
         sample_at = production.find("sample = env.reset(sample_key)")
         self.assertGreater(batch_at, 0)
         self.assertEqual(sample_at, -1)
         self.assertIn("_refresh_reset_data_template", production)
+
+    def test_train_path_samples_manifest_on_eval_env(self) -> None:
+        train_source = (
+            Path(__file__).resolve().parents[1] / "train.py"
+        ).read_text(encoding="utf-8")
+        # Manifest/layout sampling must use eval_env so the train env stays
+        # free of eager Warp forwards before jit(vmap(reset)).
+        self.assertIn("make_run_manifest(\n            env=eval_env,", train_source)
+        self.assertIn(
+            "log_training_mode_summary(eval_env, env_config, train_config, run_dir)",
+            train_source,
+        )
 
 
 if __name__ == "__main__":

@@ -648,9 +648,13 @@ def run_training(
             int(rl_config.num_envs),
         ),
     }
+    # Sample resets for manifest/layout must not touch the training env under
+    # MJX-Warp: an eager forward poisons shared contact buffers and the later
+    # jit(vmap(reset)) then leaks int32[naconmax] BatchTracers. Physics smoke
+    # never resets before the compiled batched reset; keep train env pristine.
     with logged_stage("env/reset_first_manifest"):
         run_manifest = make_run_manifest(
-            env=env,
+            env=eval_env,
             env_config=env_config,
             train_config=train_config,
             rl_config=rl_config,
@@ -668,7 +672,7 @@ def run_training(
         logger.warning(warning)
     log_environment_summary(env, label="train env")
     log_eval_environment_summary(eval_env)
-    log_training_mode_summary(env, env_config, train_config, run_dir)
+    log_training_mode_summary(eval_env, env_config, train_config, run_dir)
     logger.info(
         "trening start | env={} | impl={} | run_dir={}",
         env_name,
