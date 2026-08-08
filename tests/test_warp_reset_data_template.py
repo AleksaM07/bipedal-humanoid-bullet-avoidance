@@ -81,6 +81,20 @@ class WarpResetDataTemplateTests(unittest.TestCase):
         self.assertIn("reset_env: bool = True", manifest)
         self.assertIn("observation_dim_sizes()", manifest)
 
+    def test_warp_motion_init_avoids_select_data_under_vmap(self) -> None:
+        sample_source = _class_method_source(
+            "BiomechanicsJoystickEnv",
+            "_sample_reset_data",
+        )
+        warp_source = _class_method_source(
+            "BiomechanicsJoystickEnv",
+            "_sample_reset_data_warp",
+        )
+        self.assertIn('self._physics_backend == "mjx_warp"', sample_source)
+        self.assertIn("self._sample_reset_data_warp(", sample_source)
+        self.assertNotIn("select_data(", warp_source)
+        self.assertIn("self._build_reset_data(", warp_source)
+
 
 if __name__ == "__main__":
     unittest.main()

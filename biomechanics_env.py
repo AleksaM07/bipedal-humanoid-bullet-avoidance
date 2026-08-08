@@ -882,14 +882,17 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             standing_pose_key,
             apply_noise=True,
         )
-        standing_data = self._build_reset_data(base_data, standing_qpos, standing_qvel)
         fallback_qpos, fallback_qvel = self._sample_standing_initial_state(
             fallback_heading_key,
             fallback_pose_key,
             apply_noise=False,
         )
-        fallback_data = self._build_reset_data(base_data, fallback_qpos, fallback_qvel)
         if not self._config.get("random_motion_init", False):
+            standing_data = self._build_reset_data(
+                base_data,
+                standing_qpos,
+                standing_qvel,
+            )
             return (
                 standing_data,
                 jp.array(0, dtype=jp.int32),
@@ -897,6 +900,24 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
                 jp.array(0, dtype=jp.int32),
             )
 
+        # MJX-Warp: never select_data()/Data.where on full Data under vmap.
+        # Contact buffers are DATA_NON_VMAP (int32[naconmax]); where/merge under
+        # BatchTracer leaks them. Physics smoke has random_motion_init=False and
+        # passes; the goal preset enables motion init and hit that path.
+        if self._physics_backend == "mjx_warp":
+            return self._sample_reset_data_warp(
+                base_data,
+                motion_key,
+                motion_heading_key,
+                motion_pose_key,
+                standing_qpos,
+                standing_qvel,
+                fallback_qpos,
+                fallback_qvel,
+            )
+
+        standing_data = self._build_reset_data(base_data, standing_qpos, standing_qvel)
+        fallback_data = self._build_reset_data(base_data, fallback_qpos, fallback_qvel)
         use_key, motion_sample_key = jax.random.split(motion_key)
         use_motion = jax.random.bernoulli(
             use_key,
@@ -950,6 +971,72 @@ class BiomechanicsJoystickEnv(mjx_env.MjxEnv): # MuJoCo Playground environment, 
             jp.array(0, dtype=jp.int32),
         )
         return selected_data, motion_count, rejected_count, fallback_count
+
+    def _motion_qpos_qvel_invalid(
+        self,
+        qpos: jax.Array,
+        qvel: jax.Array,
+    ) -> jax.Array:
+        """Cheap motion-init reject without mjx.forward (Warp vmap safe)."""
+        too_low = qpos[2] < (
+            self.MIN_STANDING_HEIGHT_RATIO * self._standing_height()
+        )
+        invalid = jp.isnan(qpos).any() | jp.isnan(qvel).any()
+        return too_low | invalid
+
+    def _sample_reset_data_warp(
+        self,
+        base_data: mjx.Data,
+        motion_key: jax.Array,
+        motion_heading_key: jax.Array,
+        motion_pose_key: jax.Array,
+        standing_qpos: jax.Array,
+        standing_qvel: jax.Array,
+        fallback_qpos: jax.Array,
+        fallback_qvel: jax.Array,
+    ) -> tuple[mjx.Data, jax.Array, jax.Array, jax.Array]:
+        """Motion-init reset that only forwards once and never Data.where's contacts."""
+        use_key, motion_sample_key = jax.random.split(motion_key)
+        use_motion = jax.random.bernoulli(
+            use_key,
+            p=float(self._config.get("motion_init_probability", 0.8)),
+        )
+        selected_qpos = fallback_qpos
+        selected_qvel = fallback_qvel
+        accepted = jp.array(False)
+        rejected_count = jp.array(0, dtype=jp.int32)
+        motion_count = jp.array(0, dtype=jp.int32)
+        next_motion_key = motion_sample_key
+        next_heading_key = motion_heading_key
+        next_pose_key = motion_pose_key
+
+        for _ in range(self.MOTION_INIT_MAX_ATTEMPTS):
+            pending = use_motion & (~accepted)
+            next_motion_key, sample_motion_key = jax.random.split(next_motion_key)
+            next_heading_key, sample_heading_key = jax.random.split(next_heading_key)
+            next_pose_key, sample_pose_key = jax.random.split(next_pose_key)
+            candidate_qpos, candidate_qvel = self._sample_motion_initial_state(
+                sample_motion_key,
+                sample_heading_key,
+                sample_pose_key,
+            )
+            invalid = self._motion_qpos_qvel_invalid(candidate_qpos, candidate_qvel)
+            take_candidate = pending & (~invalid)
+            selected_qpos = jp.where(take_candidate, candidate_qpos, selected_qpos)
+            selected_qvel = jp.where(take_candidate, candidate_qvel, selected_qvel)
+            motion_count = motion_count + pending.astype(jp.int32)
+            rejected_count = rejected_count + (pending & invalid).astype(jp.int32)
+            accepted = accepted | take_candidate
+
+        qpos = jp.where(use_motion, selected_qpos, standing_qpos)
+        qvel = jp.where(use_motion, selected_qvel, standing_qvel)
+        data = self._build_reset_data(base_data, qpos, qvel)
+        fallback_count = jp.where(
+            use_motion & (~accepted),
+            jp.array(1, dtype=jp.int32),
+            jp.array(0, dtype=jp.int32),
+        )
+        return data, motion_count, rejected_count, fallback_count
 
     def _build_reset_data(
         self,
